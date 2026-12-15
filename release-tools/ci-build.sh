@@ -5,6 +5,7 @@
 #   ci-build.sh h3c A|B|C|D <output-dir>      pinned NAND builds, every ECC and rescue variant
 #   ci-build.sh h3c-auto A|B|C|D|NX54 <output-dir> the release build: NAND detected at boot
 #   ci-build.sh defconfig <name> <output-dir> one U-Boot defconfig
+#   ci-build.sh wma302 <name> <output-dir>    TP-Link WMA302 / WTA301: ELF slot image and RAM trial
 #
 # RELEASE_LABEL (e.g. v0.2.0) goes into the version string. Build paths are
 # mapped to /build/ and the timestamp is the commit time, so a rebuild of the
@@ -132,6 +133,49 @@ PYEOF
     check_board_mark "$out/dist/$name$sfx.mbn" "$name"
   fi
   check_paths "$out/dist/$name$sfx.mbn"
+  ;;
+wma302)
+  # TP-Link WMA302 / WTA301 (kind shared, the defconfig name picks the board).
+  # Its 0:APPSBL slot takes a plain ELF32 with entry
+  # 0x4A920000 - the stock format of that slot - so there is no MBN here.
+  # The RAM trial is the same U-Boot linked at 0x49900000, the address the
+  # factory normal_boot used, wrapped in a standalone uImage: the stock
+  # bootm moves the payload there and jumps to the entry point.
+  export ARCH=arm
+  args=(HOST_LOADLIBES=-l:libbsd.so.0)
+  ram_defconfig="${name}_ram"
+  mkdir -p "$out/dist"
+
+  # The RAM trial first: it is a build of its own, and the main build would
+  # overwrite ./u-boot otherwise.
+  for cfg in "$ram_defconfig" "$name"; do
+    make "${args[@]}" -C "$src/u-boot-2016" O="$out/$cfg" "${cfg}_defconfig"
+    if [[ -n $label ]]; then
+      sed -i "s/^CONFIG_LOCALVERSION=\"\(.*\)\"\$/CONFIG_LOCALVERSION=\"\1-$label\"/" "$out/$cfg/.config"
+      make "${args[@]}" -C "$src/u-boot-2016" O="$out/$cfg" olddefconfig
+      grep -q "^CONFIG_LOCALVERSION=\".*-$label\"\$" "$out/$cfg/.config"
+    fi
+    make "${args[@]}" -C "$src/u-boot-2016" O="$out/$cfg" -j1   # dtb_combined is not parallel-safe
+    "${CROSS_COMPILE}strip" "$out/$cfg/u-boot" -o "$out/$cfg/u-boot.strip.elf"
+  done
+
+  # A board nobody has verified on hardware carries "-untested" in every
+  # artifact name.
+  sfx=
+  grep -q '^CONFIG_BOARD_UNTESTED=y' "$out/$name/.config" && sfx=-untested
+
+  # RAM trial: the ELF a stock bootelf can load, and the uImage a stock
+  # bootm can run. Both are linked at 0x49900000.
+  python3 -I "$src/release-tools/wma302_slot.py" --mode elf --entry 0x49900000 --exec \
+    "$out/$ram_defconfig/u-boot.strip.elf" "$out/dist/$name$sfx-ram.elf"
+  python3 -I "$src/release-tools/wma302_slot.py" --mode uimg --entry 0x49900000 \
+    "$out/$ram_defconfig/u-boot.strip.elf" "$out/dist/$name$sfx-ram.uimg"
+
+  # Flash image: the ELF32 for the 0:APPSBL slot, padded with 0x00.
+  python3 -I "$src/release-tools/wma302_slot.py" --mode elf --slot 0x80000 --entry 0x4A920000 \
+    "$out/$name/u-boot.strip.elf" "$out/dist/$name$sfx.bin"
+
+  check_paths "$out/dist/$name$sfx.bin" "$out/dist/$name$sfx-ram.uimg" "$out/dist/$name$sfx-ram.elf"
   ;;
 *)
   echo "Unknown kind: $kind" >&2; exit 2 ;;

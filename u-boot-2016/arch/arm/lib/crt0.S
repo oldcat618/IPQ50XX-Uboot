@@ -66,6 +66,34 @@
 
 ENTRY(_main)
 
+#if defined(CONFIG_WMA302_RAM_RESCUE) || defined(CONFIG_WTA301_RAM_RESCUE)
+	/*
+	 * WMA302 RAM 试跑版：最早期的串口打点。
+	 *
+	 * 注意寄存器偏移！QCA 用的是 MSM UART Data Mover，不是标准 PL011：
+	 *   PERIPH_BLK_BLSP 未定义 -> TF = base + 0x70, SR = base + 0x008
+	 *   （arch/arm/include/asm/arch-qca-common/uart.h:123）
+	 * 一开始我写的是 base+0，那是错的，打点从来没输出过 —— 害得把
+	 * "没有 W" 误判成"代码没跑"。这里照 drivers/serial/qca_uart.c
+	 * 的做法：先等 SR.TXRDY(bit2)，再写 TF。
+	 *
+	 * 只要串口上出现 'W'，就同时证明了：
+	 *   1) ELF 段确实被装到了 0x49A20000
+	 *   2) PC 跳转成功，指令能取指执行
+	 *   3) UART 硬件仍可用
+	 */
+	ldr	r0, =0x078AF008		/* SR */
+	mov	r2, #0x10000		/* 有限次等待，别死循环 */
+1:	ldr	r3, [r0]
+	tst	r3, #0x4		/* TXRDY */
+	bne	2f
+	subs	r2, r2, #1
+	bne	1b
+2:	ldr	r0, =0x078AF070		/* TF (TX FIFO) */
+	mov	r1, #0x57		/* 'W' */
+	str	r1, [r0]
+#endif
+
 /*
  * Set up initial C runtime environment and call board_init_f(0).
  */

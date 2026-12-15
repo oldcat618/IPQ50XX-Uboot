@@ -14,6 +14,7 @@
 #include <common.h>
 #include <net.h>
 #include <environment.h>
+#include <asm/io.h>
 #include <asm/arch-qca-common/qca_common.h>
 #include <asm/arch-qca-common/smem.h>
 #include <asm/arch-qca-common/uart.h>
@@ -63,6 +64,43 @@ int (*saveenv)(void);
 loff_t board_env_offset;
 loff_t board_env_range;
 loff_t board_env_size;
+
+/*
+ * WMA302 overlay：CONFIG_ENV_IS_NOWHERE 下补 board_mmc_env_init 桩。
+ *
+ * board/qca/arm/common/Makefile 是
+ *     ifndef CONFIG_ENV_IS_NOWHERE
+ *     obj-y += env.o
+ *     endif
+ * 而 board_mmc_env_init() 正是定义在 env.c 里；ipq5018.c 的 board_mmc_init()
+ * 却在 CONFIG_QCA_MMC 下无条件调用它 —— NOWHERE 一开就变成链接期
+ *     undefined reference to `board_mmc_env_init'
+ * （CI 2026-12-14 16:46 现场）。
+ *
+ * 注意不能靠关掉 CONFIG_MMC_FLASH 来绕：failsafe/、lib/flashrw.c、
+ * lib/ipq_api.c、lib/bootconfig.c、common/cmd_flashrw.c 全都无条件调用
+ * mmc_get_dev()/find_mmc_device()/mmc_host/get_partition_info_efi*()，
+ * 关掉 MMC 会一次炸出十几个 undefined（17:23 现场），因为
+ * CONFIG_EFI_PARTITION 也是跟着 MMC_FLASH 段一起定义的。
+ *
+ * NOWHERE 模式下 env 不落盘，这个函数本来也无事可做（它唯一的作用是查
+ * eMMC 上的 0:APPSBLENV 分区并填 board_env_offset）。给个返回 -1 的桩，
+ * 语义等于"没找到 env 分区"，与 env_nowhere 的行为一致。
+ * 签名必须跟 env.c 保持完全一致，否则 C 链接不报错但调用约定错乱。
+ */
+#ifdef CONFIG_ENV_IS_NOWHERE
+#ifdef CONFIG_QCA_MMC
+#ifdef CONFIG_SDHCI_SUPPORT
+int board_mmc_env_init(struct sdhci_host mmc_host)
+#else
+int board_mmc_env_init(qca_mmc mmc_host)
+#endif
+{
+	(void)mmc_host;
+	return -1;
+}
+#endif
+#endif
 
 static enum atf_status_t {
         ATF_STATE_DISABLED,
@@ -161,8 +199,12 @@ void update_board_type(void)
 int board_init(void)
 {
 	int ret;
+	/* WMA302 overlay: CONFIG_ENV_IS_NOWHERE 时下面的 APPSBLENV 查询整段被裁，
+	 * 这两个变量会变成未使用变量，被 -Werror 拦下（CI 实测 2026-12-14）。 */
+#ifndef CONFIG_ENV_IS_NOWHERE
 	uint32_t start_blocks;
 	uint32_t size_blocks;
+#endif
 
 #ifdef CONFIG_IPQ_REPORT_L2ERR
         u32 l2esr;
@@ -586,6 +628,26 @@ int dram_init(void)
 	struct smem_ram_ptable rtable;
 	int i;
 	int mx = ARRAY_SIZE(rtable.parts);
+
+#if defined(CONFIG_WMA302_RAM_RESCUE) || defined(CONFIG_WTA301_RAM_RESCUE)
+	/*
+	 * 第二个早期打点，绕过 serial 框架直接写 UART。
+	 *
+	 * 注意偏移：QCA 用 MSM UART Data Mover，PERIPH_BLK_BLSP 未定义时
+	 *   TF = base + 0x70, SR = base + 0x008
+	 * （arch/arm/include/asm/arch-qca-common/uart.h:123）
+	 * 之前直接写 base+0 是错的，字符根本发不出去，导致"没有打点"
+	 * 被误读成"代码没跑"。这里用仓库自己的宏，照 qca_uart.c 的方式发。
+	 *
+	 * 配合 crt0.S 里那个 'W'：
+	 *   只有 W       -> 挂在 board_init_f 前半段（fdt/malloc/cpu init）
+	 *   W + D        -> 前半段 OK，问题在更后面（serial_init / board_init_r）
+	 *   连 W 都没有  -> 段没装对或跳转异常，跟 C 代码无关
+	 */
+	while (!(readl(MSM_BOOT_UART_DM_SR(0x078AF000)) & MSM_BOOT_UART_DM_SR_TXRDY))
+		;
+	writel('D', MSM_BOOT_UART_DM_TF(0x078AF000, 0));
+#endif
 
 	if (smem_ram_ptable_init(&rtable) > 0) {
 #ifdef CONFIG_SMEM_VERSION_C

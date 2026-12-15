@@ -374,7 +374,30 @@ static int ipq5018_phy_link_update(struct eth_device *dev)
 
 	phy_get_ops = priv->ops;
 
-	if (priv->gmac_board_cfg->rtl8367s_switch_enable) {
+	if (priv->gmac_board_cfg->fixed_link_speed) {
+		/*
+		 * Fixed link: the peer is a switch CPU port that the previous
+		 * boot stage already trained, and there is no PHY to poll.
+		 * Report the link up at the configured rate and put the IPQ
+		 * UniPHY in the matching mode, so both ends stay in sync.
+		 */
+		status = 0;
+		duplex = FAL_FULL_DUPLEX;
+		speed_clock1 = 1;
+		speed_clock2 = 0;
+		priv->speed = SGMII_PORT_SELECT;
+		if (priv->gmac_board_cfg->fixed_link_speed == 1000) {
+			speed = FAL_SPEED_1000;
+			mode = PORT_WRAPPER_SGMII0_RGMII4;
+			phy_mode = UNIPHY_MISC2_REG_SGMII_MODE;
+		} else {
+			speed = FAL_SPEED_2500;
+			mode = PORT_WRAPPER_SGMII_PLUS;
+			phy_mode = 0x50;
+		}
+		printf("eth%d fixed link %dM %s duplex\n", priv->mac_unit,
+		       priv->gmac_board_cfg->fixed_link_speed, dp[duplex]);
+	} else if (priv->gmac_board_cfg->rtl8367s_switch_enable) {
 		status = 0;
 		speed_clock1 = 1;
 		speed_clock2 = 0;
@@ -988,6 +1011,15 @@ int ipq_gmac_init(ipq_gmac_board_cfg_t *gmac_cfg)
 			phy_chip_id = 0;
 		} else
 #endif
+		if (gmac_cfg->fixed_link_speed) {
+			/*
+			 * No PHY behind a fixed link - probing the switch address
+			 * here would just read the switch's own SMI registers and
+			 * print "Invalid PHY ID".  The link is forced in
+			 * ipq5018_phy_link_update() instead.
+			 */
+			phy_chip_id = 0;
+		} else
 		if (gmac_cfg->unit){
 			phy_chip_id1 = ipq_mdio_read(
 					ipq_gmac_macs[i]->phy_address,
@@ -1022,7 +1054,8 @@ int ipq_gmac_init(ipq_gmac_board_cfg_t *gmac_cfg)
 				goto init_failed;
 		} else
 #endif
-		switch(phy_chip_id) {
+		if (!gmac_cfg->fixed_link_speed) {
+			switch (phy_chip_id) {
 #ifdef CONFIG_QCA8081_PHY
 			/* NAPA PHY For GMAC1 */
 			case QCA8081_PHY:
@@ -1065,6 +1098,7 @@ int ipq_gmac_init(ipq_gmac_board_cfg_t *gmac_cfg)
 					printf("GMAC%d:Invalid PHY ID \n", i);
 				}
 				break;
+			}
 		}
 		/* Initialize 8337 switch */
 		if (!gmac_cfg->rtl8367s_switch_enable &&

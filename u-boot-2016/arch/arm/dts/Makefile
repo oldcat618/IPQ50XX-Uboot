@@ -168,6 +168,8 @@ else
 dtb-$(CONFIG_TARGET_IPQ5018_H3C_HW_A) += ipq5018-h3c-hw-a.dtb
 endif
 dtb-$(CONFIG_TARGET_IPQ5018_H3C_HW_C) += ipq5018-h3c-hw-c.dtb
+dtb-$(CONFIG_TARGET_IPQ5018_TPLINK_WMA302) += ipq5018-tplink-wma302.dtb
+dtb-$(CONFIG_TARGET_IPQ5018_TPLINK_WTA301) += ipq5018-tplink-wta301.dtb
 dtb-$(CONFIG_TARGET_IPQ5018_H3C_HW_D) += ipq5018-h3c-hw-d.dtb
 dtb-$(CONFIG_TARGET_IPQ5018_CMCC_PZ_L8)        += ipq5018-cmcc_pz-l8.dtb
 dtb-$(CONFIG_TARGET_IPQ5018_CMCC_RAX3000Q)     += ipq5018-cmcc_rax3000q.dtb

@@ -1,0 +1,57 @@
+vendor: TP-Link
+family: TP-Link WMA302
+summary: "TP-Link WMA302 (the China Mobile edition of the AX3000, IPQ0518 + RTL8367S). The device tree was checked item by item against the stock CDT, the stock kernel device tree and the partition table. Only a RAM trial has been run: the console, the switch and Ethernet all work. Writing to flash, the buttons and the LEDs are not verified."
+brief: "RAM trial only, never written to flash; buttons and LEDs not tested"
+boot_console: "RTL8367S 6367:00a0 initialized; raw CPU port6 SGMII 1000/full"
+aliases: [WMA302, AX3000, TP-Link WMA302 (China Mobile edition), TP-Link AX3000]
+hardware:
+- label: Board class
+  value: AP-MP03.1, machid `0x08040001`
+- label: Flash
+  value: 128 MiB SPI NAND (GigaDevice GD5F1GM7REYIG)
+- label: Memory
+  value: 256 MiB DDR3 (GigaDevice GDP1BFLM)
+- label: Network
+  value: RTL8367S gigabit switch, reset GPIO39; the CPU port is SGMII 1000 into GMAC1 (`0x39D00000`)
+- label: Serial console
+  value: GPIO20/21 (`blsp0_uart0`)
+- label: Buttons
+  value: Reset GPIO20, WPS GPIO17 (both active low)
+- label: LEDs
+  value: power/status 19, LAN 10, WAN 11, 2.4G 13, 5G 38
+- label: Boot slot
+  value: '`0:APPSBL` at `0x2A0000`, 512 KiB, a plain ELF32 (not an MBN)'
+tested:
+- 'RAM trial: the image linked at `0x49900000` was loaded and started by the stock U-Boot `bootm`, and the serial console showed the `WMA302#` prompt'
+- Ethernet: the RTL8367S switch came up, CPU port SGMII 1000/full
+- 'Offline checks: the device tree was compared item by item with the stock CDT, the stock kernel device tree and the partition table (console, MDIO, switch reset, PHY address, boot slot position and size)'
+- 'Offline checks: the slot image packer (ELF rewrite, entry and segment boundary checks, standalone uImage) has host unit tests'
+not_tested:
+- 'Cold boot after the image was written to `0:APPSBL`: the U-Boot has only run from RAM, nothing was written to flash'
+- 'The real offset of the MAC inside `0:factory_info`; offset 0 is assumed for now'
+- Buttons and LEDs
+- 'The secure boot state, and how to recover a bad write'
+warnings:
+- 'Nobody has flashed this board yet. The `0:APPSBL` copy on this router is a **single** one: a bad write leaves the router without even a stock U-Boot, and only a programmer can recover it. Run the RAM trial below first, and back the slot up as the steps say.'
+- 'The file that goes into `0:APPSBL` is a **plain ELF32**, not an MBN. Do not mix it with the `.mbn` of other models, and do not write an MBN into this slot.'
+- 'The factory has two U-Boot levels: `0:APPSBL` (`0x2A0000`) and `normal_boot` (`0x700000`). Before writing, run `version` in the stock command line to see which level is running now; writing to the wrong place can overwrite the one that is running.'
+- 'The stock `bootelf` only jumps to `e_entry` and does not copy any segment; `bootm` does. The RAM trial uses a standalone uImage - do not load this image with `bootelf` yourself.'
+- 'On this router this U-Boot only does one thing: it gets U-Boot itself running. The web rescue page, the dual-system slot switching and saving the environment are not enabled - the partition table has no `0:APPSBLENV`, so the environment lives in RAM only and `saveenv` does nothing.'
+slots:
+  note: 'This U-Boot goes into `0:APPSBL` (`0x2A0000`, 512 KiB), which is the first level of the factory two-stage boot chain. The factory `normal_boot` / `normal_boot_bak` slots and the `boot_flag` selection are not implemented by this U-Boot, and are not planned.'
+install:
+  flow: nand-slot
+ttl:
+  pins: GPIO20/21 (`blsp0_uart0`)
+  prompt: "IPQ5018#"
+  port: LAN port
+notes:
+  prepare: 'Make sure your unit is a WMA302: `cat /proc/device-tree/model` in the stock shell should end in `AP-MP03.1`, and the machine id is `0x08040001`. This router is not the same thing as the other TP-Link AX3000 models.'
+  backup: 'The backup covers the `0:APPSBL` cell (512 KiB). The factory keeps a single copy, with no second one to fall back to.'
+  flash: 'The slot is written from the **stock** U-Boot; this U-Boot has no `nand write` command. Check that the prompt reads `IPQ5018#` and not `WMA302#` before writing.'
+  rescue: 'If the router does not boot after the write: connect TTL, interrupt it and see whether you get the stock U-Boot or the new one. If the stock one is still there the write did not take effect and you can repeat it; if it is gone, only a programmer is left.'
+links:
+- text: IPQ50XX-Uboot repository
+  url: https://github.com/FlyFish-go/IPQ50XX-Uboot
+- text: Submit a trial report
+  url: https://github.com/FlyFish-go/IPQ50XX-Uboot/issues/new?template=board-report.yml

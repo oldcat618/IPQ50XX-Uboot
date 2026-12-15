@@ -1208,6 +1208,25 @@ int board_eth_init(bd_t *bis)
 			gmac_cfg[loop].phy_external_link = fdtdec_get_uint(gd->fdt_blob,
 					offset, "phy_external_link", 0);
 
+			/*
+			 * Fixed link with no PHY to poll: the peer is a switch CPU
+			 * port that the previous boot stage already trained.  The
+			 * old boolean spelling is accepted too.
+			 */
+			gmac_cfg[loop].fixed_link_speed = fdtdec_get_uint(
+					gd->fdt_blob, offset, "fixed_link_speed", 0);
+			if (!gmac_cfg[loop].fixed_link_speed &&
+			    fdtdec_get_bool(gd->fdt_blob, offset, "fixed_link_2500"))
+				gmac_cfg[loop].fixed_link_speed = 2500;
+			if (gmac_cfg[loop].fixed_link_speed != 0 &&
+			    gmac_cfg[loop].fixed_link_speed != 1000 &&
+			    gmac_cfg[loop].fixed_link_speed != 2500) {
+				printf("gmac unit %d: unsupported fixed_link_speed %d\n",
+				       gmac_cfg[loop].unit,
+				       gmac_cfg[loop].fixed_link_speed);
+				return -EINVAL;
+			}
+
 			gmac_cfg[loop].sfp_mode = fdtdec_get_uint(gd->fdt_blob,
 					offset, "switch_mac_mode", 0);
 			gmac_cfg[loop].sfp_rx_gpio

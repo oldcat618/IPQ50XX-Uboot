@@ -149,7 +149,7 @@ STEP_IDS = ('prepare', 'wire', 'network', 'interrupt', 'fdt', 'ramboot', 'rescue
 DEVICE_KEYS = {'id', 'order', 'vendor', 'name', 'aliases', 'soc', 'status', 'family', 'summary',
                'brief', 'hardware', 'tested', 'not_tested', 'differences', 'warnings', 'artifact',
                'slots', 'install', 'ttl', 'notes', 'shell', 'rescue', 'slot_select', 'recovery', 'links',
-               'photos'}
+               'photos', 'files', 'boot_console'}
 
 
 class BuildError(Exception):
@@ -265,6 +265,11 @@ def load_devices():
         method = d['install'].get('method')
         if method not in ('bootbridge', 'ttl'):
             raise BuildError(f'{where}: install.method must be bootbridge or ttl')
+        if d['install'].get('flow') not in (None, 'nand-slot'):
+            raise BuildError(f'{where}: install.flow must be nand-slot')
+        files = d.get('files') or {}
+        if set(files) - {'flash', 'ram'}:
+            raise BuildError(f'{where}: files may only have "flash" and "ram"')
         if method == 'bootbridge' and not d['install'].get('oem_firmware'):
             raise BuildError(f'{where}: a BootBridge board needs install.oem_firmware')
         if method == 'ttl' and not d.get('artifact'):
@@ -318,6 +323,13 @@ def route_of(d):
     if d['status'] == 'untested':
         return 'trial'
     return 'web' if d['install']['method'] == 'bootbridge' else 'ttl'
+
+
+def artifact_files(d):
+    """The file names the flash image and the RAM trial image are published under."""
+    a = d['artifact']
+    f = d.get('files') or {}
+    return f.get('flash', f'{a}.mbn'), f.get('ram', f'{a}-ram.uimg')
 
 
 def full_name(d):
@@ -419,7 +431,7 @@ FIGS = {'flow': fig_flow, 'flash': fig_flash, 'wiring': fig_wiring}
 
 def ttl_steps(d, trial):
     a = d['artifact']
-    ram, mbn = f'{a}-ram.uimg', f'{a}.mbn'
+    mbn, ram = artifact_files(d)
     t = d.get('ttl') or {}
     n = d.get('notes') or {}
     fdt = t.get('fdt')
@@ -643,6 +655,211 @@ def ttl_steps(d, trial):
     return steps
 
 
+def nand_slot_steps(d, trial):
+    """Install flow for a board whose boot slot takes a raw image.
+
+    The WMA302 has no rescue page: the stock U-Boot itself reads and writes
+    the slot with "nand read" / "nand write", and the new U-Boot is only ever
+    run from RAM. The RAM image is a standalone uImage, so the stock "bootm"
+    moves it to the link address and jumps to it - no device tree needed.
+    """
+    flash, ram = artifact_files(d)
+    t = d.get('ttl') or {}
+    n = d.get('notes') or {}
+    steps = []
+
+    steps.append(dict(id='prepare', title=T('准备工具和文件', 'Prepare tools and files'), note=n.get('prepare'), body='\n'.join([
+        T('- USB 转 TTL 串口板，要能用 1.8 V 电平。不少 CH340、CH343、FT232 板子有电平跳线；'
+          '只有 3.3 V 的板子要再加一块电平转换。',
+          '- A USB-TTL adapter that supports 1.8 V logic level. Many CH340, CH343 and FT232 boards have a level jumper; '
+          'a 3.3 V-only board needs a level shifter.')
+        + (T(f'本机型样机实测是 {t["voltage"]}。', f'Our unit for this model measures {t["voltage"]}.') if t.get('voltage') else ''),
+        T('- 杜邦线 3 根、网线 1 根、拆机用的螺丝刀和撬片。',
+          '- Three jumper wires, one network cable, and a screwdriver and pry tool for opening the case.'),
+        T('- 电脑上装好串口终端（PuTTY 或 MobaXterm）和 TFTP 服务器（Windows 用 Tftpd64）。',
+          '- A serial terminal (PuTTY or MobaXterm) and a TFTP server (Tftpd64 on Windows) on the computer.'),
+        T(f'- 试跑文件 `{ram}`，见上面表格里的「下载」。',
+          f'- The trial file `{ram}`, see "Download" in the table above.'),
+        T(f'- 刷进闪存的文件 `{flash}`（写 `0:APPSBL` 槽用）。**没验证过的机型先别写这一步。**',
+          f'- The file that goes into flash, `{flash}` (it is written to the `0:APPSBL` slot). '
+          '**Do not write it yet on a board nobody has verified.**'),
+    ])))
+
+    steps.append(dict(id='wire', title=T('拆机，接三根线', 'Open the case and connect three wires'), note=n.get('wire'), body='\n'.join([
+        T('拆开外壳，在主板上找标着 GND、TX、RX（有时还有 VCC）的 4 个焊盘或排针',
+          'Open the case and find the four pads or header pins marked GND, TX, RX (and sometimes VCC)')
+        + (T(f'（串口在 {t["pins"]}）', f' (serial console at {t["pins"]})') if t.get('pins') else '')
+        + T('。只接三根线：', '. Connect only three wires:'),
+        '',
+        T('- 路由器 GND 接串口板 GND', '- Router GND to adapter GND'),
+        T('- 路由器 TX 接串口板 RX', '- Router TX to adapter RX'),
+        T('- 路由器 RX 接串口板 TX', '- Router RX to adapter TX'),
+        '',
+        T('**VCC 不要接**，路由器用自己的电源。串口终端设成 115200、8N1、无流控。'
+          '找焊盘的方法见 [TTL 串口安装](/install/ttl#接线)。',
+          '**Do not connect VCC**; the router uses its own power. Set the serial terminal to 115200, 8N1, no flow control. '
+          'See [TTL serial install](/install/ttl#wiring) to locate the pads.'),
+    ]), fig='wiring', warn=T('电平接错可能烧坏主芯片的串口脚。没把握时，先用万用表量路由器 TX 对 GND 的电压：'
+             '通电后在 1.8 V 左右，就必须用 1.8 V 电平。',
+             'A wrong logic level can damage the main chip\'s serial pins. If unsure, measure router TX against GND with a '
+             'multimeter: about 1.8 V after power on means you must use 1.8 V logic level.')))
+
+    steps.append(dict(id='network', title=T('电脑接网线，设好地址', 'Connect the computer and set its address'), note=n.get('network'), body='\n'.join([
+        T(f'网线一头接电脑，一头接路由器：{t.get("port", "LAN 口")}。把电脑的有线网卡手动设成：',
+          f'Connect one end of the network cable to the computer and the other to the router: {t.get("port", "the LAN port")}. '
+          'Set the computer\'s wired network adapter manually:'),
+        '',
+        T('- IP 地址 `192.168.1.2`', '- IP address `192.168.1.2`'),
+        T('- 子网掩码 `255.255.255.0`', '- Netmask `255.255.255.0`'),
+        T('- 网关、DNS 留空', '- Leave gateway and DNS empty'),
+        '',
+        T('打开 Tftpd64，「Current Directory」选放文件的文件夹，「Server interfaces」选 `192.168.1.2`。'
+          'Windows 防火墙弹窗时点「允许」。详细设置见 [TTL 串口安装](/install/ttl#电脑设置)。',
+          'Open Tftpd64. Set "Current Directory" to the folder with the files, and "Server interfaces" to '
+          '`192.168.1.2`. When Windows Firewall prompts, click "Allow". For details see '
+          '[TTL serial install](/install/ttl#computer-setup).'),
+    ])))
+
+    steps.append(dict(
+        id='interrupt', title=T('截停原厂 U-Boot', 'Interrupt stock U-Boot'), note=n.get('interrupt'),
+        body=T('串口终端打开串口板对应的 COM 口，再给路由器通电。启动信息开始滚动后，看到 '
+               '`Hit any key to stop autoboot` 时',
+               'Open the COM port for the adapter in the serial terminal, then power on the router. When the startup '
+               'messages begin scrolling and you see `Hit any key to stop autoboot`')
+             + (T(f'：{t["interrupt"]}', f': {t["interrupt"]}') if t.get('interrupt')
+                else T('马上按一下回车', 'press Enter at once'))
+             + T('。停在命令提示符下就对了。', '. You should stop at the command prompt.'),
+        expect=f'Hit any key to stop autoboot:  0\n{t.get("prompt", "IPQ5018#")}',
+        expect_note=None if t.get('prompt') else T('提示符的名字各机型不一样，停在提示符下就行。',
+                                                   'The prompt name differs by model; stopping at a prompt is enough.'),
+        fail='\n'.join([
+            T('- **一个字都没有**：TX、RX 可能接反了，对调再试；检查 GND 接了没有、COM 口选对没有。',
+              '- **No output at all**: TX and RX may be swapped; swap them and try again. Check GND is connected and the COM port is correct.'),
+            T('- **全是乱码**：波特率不是 115200，或者电平不对。',
+              '- **Garbled output**: the baud rate is not 115200, or the logic level is wrong.'),
+            T('- **来不及按**：通电前就按住回车不放，看到提示符再松开。',
+              '- **Too slow to press**: hold Enter before powering on, and release it when the prompt appears.'),
+        ])))
+
+    steps.append(dict(
+        id='backup', title=T('备份当前启动槽', 'Back up the current boot slot'), note=n.get('backup'),
+        body=T('这一步只读，不改任何东西。`0:APPSBL` 在 `0x2A0000`，长 `0x80000`（512 KiB）。'
+               '原厂这一份是单份的，写坏了连原厂 U-Boot 都起不来，只能上编程器，所以先备份。',
+               'This step only reads. `0:APPSBL` is at `0x2A0000` and is `0x80000` (512 KiB) long. '
+               'The factory keeps a single copy, so a bad write leaves the router without even a stock U-Boot; '
+               'only a programmer can recover it. Back it up first.'),
+        cmd='\n'.join([
+            'nand device 0',
+            'nand read 0x44000000 0x2A0000 0x80000',
+            'tftpput 0x44000000 0x80000 192.168.1.10:appsbl-stock.bin',
+        ]),
+        check=T('文件传到电脑上了，大小 524288 字节。', 'The file arrived on the computer, 524288 bytes.'),
+        warn=T('备份里有这台机器的校准数据、MAC 和序列号。只留给自己，不要发到群里或 Issue。',
+               'The backup contains this router\'s calibration data, MAC addresses and serial numbers. Keep it to '
+               'yourself; do not post it in groups or Issues.'),
+        fail='\n'.join([
+            T('- **`tftpput` 报错**：检查电脑 IP 是不是 `192.168.1.2`、Tftpd64 有没有选对网卡和文件夹，防火墙有没有放行。',
+              '- **`tftpput` fails**: check the computer IP is `192.168.1.2`, that Tftpd64 has the right adapter and '
+              'folder, and that the firewall allows it.'),
+            T('- **`nand read` 报错**：先确认 `nand device 0` 选对了闪存，再执行 `nand info` 看容量。',
+              '- **`nand read` fails**: make sure `nand device 0` picked the right flash, then run `nand info`.'),
+        ])))
+
+    steps.append(dict(
+        id='ramboot', title=T('在内存里运行新 U-Boot', 'Run the new U-Boot from RAM'), note=n.get('ramboot'),
+        body=T('逐行输入下面四条命令。新 U-Boot 只在内存里运行，**不写闪存**，断电就回到原样。',
+               'Enter the four commands below one by one. The new U-Boot runs only from RAM and **does not write flash**; '
+               'power off and the router is unchanged.'),
+        cmd='\n'.join([
+            'setenv ipaddr 192.168.1.1',
+            'setenv serverip 192.168.1.2',
+            f'tftpboot 0x44000000 {ram}',
+            'bootm 0x44000000',
+        ]),
+        expect='\n'.join([
+            'Bytes transferred = ……',
+            '## Booting kernel from Legacy Image at 44000000 ...',
+            'Starting kernel ...',
+            '',
+            f'{d["name"]}#',
+        ] + ([d['boot_console']] if d.get('boot_console') else [])
+          + (['UNTESTED BOARD: not verified on hardware'] if trial else [])),
+        expect_note=T(f'中间还有很多行，大致是这个顺序。看到 `{d["name"]}#` 提示符和它下面那一行，说明镜像本身没问题。',
+                      f'There are more lines in between; roughly this order. The `{d["name"]}#` prompt and the line after '
+                      'it mean the image itself is fine.'),
+        fail='\n'.join([
+            T('- **一直打印 `T T T` 或 `TFTP error`**：检查电脑 IP 是不是 `192.168.1.2`，Tftpd64 有没有选对网卡和文件夹，'
+              '防火墙有没有放行；网线换一个 LAN 口试试。',
+              '- **Keeps printing `T T T` or `TFTP error`**: check that the computer IP is `192.168.1.2`, that Tftpd64 '
+              'has the right adapter and folder, and that the firewall allows it; try another network port.'),
+            T('- **`Wrong Image Format`**：文件用错了，这里要用 RAM 试跑文件，不是刷进闪存的那个。',
+              '- **`Wrong Image Format`**: wrong file. Use the RAM trial file here, not the one that goes into flash.'),
+            T('- **停在 `Starting kernel ...` 不动**：这台原厂 U-Boot 没编 FDT 支持，'
+              '所以 RAM 试跑文件必须是用 standalone 类型打包的那个。',
+              '- **Stops at `Starting kernel ...`**: the stock U-Boot has no FDT support compiled in, so the RAM trial '
+              'file must be the one packed as a standalone image.'),
+        ])))
+
+    if trial:
+        steps.append(dict(
+            id='report', title=T('提交试跑报告，然后断电', 'Submit the trial report, then power off'),
+            body=T('不管成功还是失败，都请用[试跑报告表单](%s)告诉我们：机型和铭牌上的硬件版本、启动日志、'
+                   '闪存型号、每个网口能不能通、LED 和按键的表现。日志里的 MAC 和序列号先打码。'
+                   '一块板要靠这样的报告才能改成「已验证」。\n\n'
+                   '最后断电再通电，路由器照常启动原厂系统。整个过程没有写过闪存。' % LINKS["report"],
+                   f'Whether it succeeds or fails, tell us with the [trial report form]({LINKS["report"]}): the model and '
+                   'hardware version on the label on the bottom of the router, the boot log, the flash model, whether '
+                   'each network port works, and how the LEDs and buttons behave. Redact MAC addresses and serial '
+                   'numbers in the log. A board needs a report like this to become "Verified".\n\n'
+                   'Finally power off and back on; the router boots the stock system as usual. No flash was written at '
+                   'any point.'),
+            warn=T('试跑一切正常也不代表可以刷入。等维护者确认、改成「已验证」以后再说。',
+                   'A clean trial does not mean it can be flashed. Wait for a maintainer to confirm and mark it '
+                   '"Verified".')))
+        return steps
+
+    steps.append(dict(
+        id='flash', title=T('把镜像写进启动槽', 'Write the image into the boot slot'), note=n.get('flash'),
+        body=T('先断电再通电，重新截停**原厂** U-Boot（本项目的 U-Boot 没有 `nand write` 命令，写槽要在原厂 U-Boot 里做）。'
+               '截停后确认提示符是 `IPQ5018#`，再执行下面三条命令。',
+               'Power off and back on, then interrupt the **stock** U-Boot again (this U-Boot has no `nand write` command, '
+               'so the slot is written from the stock U-Boot). Check the prompt reads `IPQ5018#`, then run the three '
+               'commands below.'),
+        cmd='\n'.join([
+            f'tftpboot 0x44000000 {flash}',
+            'nand erase 0x2A0000 0x80000',
+            'nand write 0x44000000 0x2A0000 0x80000',
+        ]),
+        check=T('`nand write` 没有报错。', '`nand write` did not report an error.'),
+        warn=T('擦写过程中不要断电。这台机器的 `0:APPSBL` 是单份的，写坏了只能上编程器。',
+               'Do not power off while the flash is being written. The `0:APPSBL` copy on this router is a single one; '
+               'a bad write can only be recovered with a programmer.'),
+        fail='\n'.join([
+            T('- **`nand write` 报错**：多半是闪存型号或 ECC 参数不对，先别重试，把完整日志发到 Issue。',
+              '- **`nand write` fails**: the flash model or the ECC setting is probably wrong. Do not retry; send the '
+              'full log to an Issue.'),
+            T('- **下载的文件大小不是 524288 字节**：说明拿错了文件，或者下载没完成，重新下载核对。',
+              '- **The file is not 524288 bytes**: the wrong file, or an incomplete download. Download it again and check.'),
+        ])))
+
+    steps.append(dict(
+        id='verify', title=T('断电重启，确认装好', 'Power cycle and confirm the install'), note=n.get('verify'),
+        body=T('断电，等几秒再通电。串口里应该出现新 U-Boot 的版本信息，然后照常进入原厂系统。',
+               'Power off, wait a few seconds, then power on. The serial console should show the new U-Boot version, '
+               'then boot the stock system as usual.'),
+        expect='U-Boot 2016.01-……',
+        expect_note=T('版本号后面跟着提交号和日期，和刚才在内存里运行的那个一样。',
+                      'The version string includes a commit hash and date, the same as the one run from RAM.'),
+        fail='\n'.join([
+            T('- **还是原厂 U-Boot 的信息**：写入没有生效，回到上一步重来。',
+              '- **Still shows stock U-Boot**: the write did not take effect; go back a step and repeat.'),
+            T('- **串口一个字都没有**：先在原厂 U-Boot 里执行 `version`，确认原来跑的是哪一级，再决定怎么恢复。',
+              '- **No output on the serial console**: run `version` in the stock U-Boot to see which level was running '
+              'before, then decide how to recover.'),
+        ])))
+    return steps
+
+
 # The rescue page has a browser-cache bug: a normal window can show a stale page.
 def INCOGNITO():
     return T('建议全程用浏览器的无痕（隐私）窗口打开救援页，普通窗口可能读到缓存里的旧页面，见[进入救援页](/use/rescue)。',
@@ -799,7 +1016,8 @@ def download_cell(d, route, releases):
                  'the hardware family in "System Info" on the rescue page. There is one file per group, and the flash '
                  'model is detected automatically.')
     a = d['artifact']
-    files = f'<code>{esc(a)}-ram.uimg</code>' + ('' if route == 'trial' else T(f' 和 <code>{esc(a)}.mbn</code>', f' and <code>{esc(a)}.mbn</code>'))
+    mbn, ram = artifact_files(d)
+    files = f'<code>{esc(ram)}</code>' + ('' if route == 'trial' else T(f' 和 <code>{esc(mbn)}</code>', f' and <code>{esc(mbn)}</code>'))
     rel = releases.get(a)
     if rel:
         return T(f'<a href="{esc(rel["url"])}">{esc(rel["tag"])} 发布页</a>：{files}。'
@@ -871,7 +1089,12 @@ def status_line(d, route):
 
 def device_page(d, releases):
     route = route_of(d)
-    steps = web_steps(d) if route == 'web' else ttl_steps(d, route == 'trial')
+    if route == 'web':
+        steps = web_steps(d)
+    elif d['install'].get('flow') == 'nand-slot':
+        steps = nand_slot_steps(d, route == 'trial')
+    else:
+        steps = ttl_steps(d, route == 'trial')
     out = [f'<p class="crumb"><a href="/devices/">{T("机型", "Models")}</a> / {esc(full_name(d))}</p>',
            f'<h1>{esc(full_name(d))}</h1>']
     al = aliases_of(d)

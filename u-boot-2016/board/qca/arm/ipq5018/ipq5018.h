@@ -507,6 +507,12 @@ typedef struct {
 	int rtl8367s_switch_enable;
 	int rtl8367s_reset_gpio;
 	int phy_external_link;
+	/*
+	 * Fixed link to a switch CPU port that a previous boot stage already
+	 * brought up: 0 = none, else the trained rate (1000 / 2500). No MDIO
+	 * PHY is probed and the link is reported up at that rate.
+	 */
+	int fixed_link_speed;
 	int switch_port_count;
 	int switch_port_phy_address[S17C_MAX_PORT];
 	const char phy_name[MDIO_NAME_LEN];

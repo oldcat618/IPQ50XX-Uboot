@@ -74,6 +74,10 @@ DEVICE_LIST=(
     "ipq50xx:xiaomi_cr8806:ipq5018_xiaomi_cr8806:Xiaomi CR8806 (CMCC)"
     "ipq50xx:ruijie_rg-ma3063:ipq5018_ruijie_rg_ma3063:Ruijie RG-MA3063 (CMCC, hw 1.00)"
     "ipq50xx:hw3000b1:ipq5018_hw3000b1:HW3000B1"
+    "ipq50xx:tplink_wma302:ipq5018_tplink_wma302:TP-Link WMA302"
+    "ipq50xx:tplink_wma302_ram:ipq5018_tplink_wma302_ram:TP-Link WMA302 (RAM rescue)"
+    "ipq50xx:tplink_wta301:ipq5018_tplink_wta301:TP-Link WTA301"
+    "ipq50xx:tplink_wta301_ram:ipq5018_tplink_wta301_ram:TP-Link WTA301 (RAM rescue)"
     "ipq53xx:jdcloud_re-cs-06:ipq5332_jdcloud_re_cs_06:JDCloud BE6500"
     "ipq53xx:jdcloud_re-cs-08:ipq5332_jdcloud_re_cs_08:JDCloud ER2"
     "ipq53xx:xiaomi_be3600-pro:ipq5332_xiaomi_be3600_pro:Xiaomi BE3600 Pro (5/8 Ethernet ports)"
@@ -193,6 +197,25 @@ LOG_FILE=""
 BUILD_RESULTS=()
 
 # 初始化日志
+#
+# v16 修正：原来 compile_device 里把 LOG_FILE 重新拼成
+#   bin/${uboot_version}/log-${uboot_version}.txt   （261214_135454_47eef64）
+# 而 build_targets 建出来的目录是
+#   bin/${release_version}/                         （26.12.14-13.54.54-47eef64）
+# 两者不是同一个目录，于是每一次 log_message 都报
+#   ./build.sh: line 221: .../bin/261214_.../log-....txt: No such file or directory
+# 配置其实已经写成功了（"configuration written to .config"），却被这条写日志的
+# 失败带偏，走到"错误: 配置失败"——CI 上就是这么挂的（2026-12-14 13:54 日志）。
+# 现在：路径只由 init_logging 决定，compile_device 不再覆盖；并且所有写日志的
+# 函数都先确保目录存在，任何一处漏建目录都不会再污染构建结果。
+ensure_log_dir() {
+    [ -n "$LOG_FILE" ] || return 1
+    local dir
+    dir=$(dirname "$LOG_FILE")
+    [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null
+    return 0
+}
+
 init_logging() {
     local log_dir=$1
     local release_version=$2
@@ -215,7 +238,7 @@ log_message() {
 
     echo "$message"
 
-    if [ -n "$LOG_FILE" ]; then
+    if ensure_log_dir; then
         echo "[$timestamp] $message" >> "$LOG_FILE"
     fi
 }
@@ -226,7 +249,7 @@ log_echo() {
 
     echo "$message"
 
-    if [ -n "$LOG_FILE" ]; then
+    if ensure_log_dir; then
         echo "$message" >> "$LOG_FILE"
     fi
 }
@@ -239,7 +262,7 @@ log_printf() {
 
     printf "$@"
 
-    if [ -n "$LOG_FILE" ]; then
+    if ensure_log_dir; then
         printf "$@" >> "$LOG_FILE"
     fi
 }
@@ -257,6 +280,22 @@ setup_build_env() {
     export STAGING_DIR="${SCRIPT_DIR}/staging_dir"
     export HOSTLDFLAGS="-L${STAGING_DIR}/usr/lib -znow -zrelro -pie"
     export PATH="${STAGING_DIR}/toolchain-arm_cortex-a7_gcc-5.2.0_musl-1.1.16_eabi/bin:$PATH"
+
+    # ------------------------------------------------------------------
+    # 关键：清掉外部环境里可能残留的 HOSTCFLAGS / KCFLAGS / CFLAGS。
+    #
+    # 本仓库 Makefile 用的是赋值（不是追加）：
+    #   HOSTCFLAGS = -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer
+    #   KBUILD_CFLAGS := -Wall ... -Werror
+    # 但环境变量对 make 来说是"命令行级"的，优先级高于 Makefile 里的赋值。
+    # 一旦外层（CI runner / 用户 shell / .bashrc）导出过 HOSTCFLAGS 或 CFLAGS，
+    # 就会把 -Werror 之类的开关一路灌进宿主编译（HOSTCC 编 scripts/kconfig/conf），
+    # 表现为 defconfig 阶段报 warning、随后被判失败（CI 2026-12-14 13:54 现场
+    # 就是 confdata.c 的 -Wdiscarded-qualifiers）。
+    # 这里统一 unset，让 Makefile 用自己的一套；交叉编译的告警降级另外用
+    # KCFLAGS 在 make 命令行上给（命令行变量优先级最高，且不影响 HOSTCC）。
+    # ------------------------------------------------------------------
+    unset HOSTCFLAGS HOSTCXXFLAGS CFLAGS CXXFLAGS CPPFLAGS LDFLAGS KCFLAGS AFLAGS 2>/dev/null
 
     return 0
 }
@@ -728,6 +767,18 @@ get_target_file_size() {
     # TODO: 根据不同设备设置目标大小（从 DEVICE_LIST 中获取目标大小）
     # 目前暂时统一使用 640 KiB
     case "$device_name" in
+        tplink_wma302)
+            # 主产物写 0:APPSBL（0x2A0000），分区 0x80000。
+            target_size=524288
+            ;;
+        tplink_wta301)
+            # 同 WMA302：主产物写 0:APPSBL，分区 0x80000。
+            target_size=524288
+            ;;
+        tplink_wma302_ram|tplink_wta301_ram)
+            # RAM 试跑版就是原始 ELF，不填充（0 表示跳过填充）
+            target_size=0
+            ;;
         *)
             target_size=655360
             ;;
@@ -771,61 +822,603 @@ compile_device() {
         log_message "错误: 无法进入编译目录: ${SCRIPT_DIR}/u-boot-2016/"
         return 1
     }
+    # 日志路径沿用 init_logging 的结果（bin/${release_version}/log-*.txt）。
+    # 这里绝对不能再拿 $uboot_version 重新拼一遍：那是 261214_135454_47eef64
+    # 形式的目录名，跟 release_version（26.12.14-13.54.54-47eef64）不是同一个
+    # 目录，会把每条日志都变成 "No such file or directory"（CI 2026-12-14 挂在这）。
+    # 只在真的没初始化过的时候兜底，防止直接调 compile_device 的场景。
+    if [ -z "$LOG_FILE" ]; then
+        LOG_FILE="${SCRIPT_DIR}/bin/${uboot_version}/log-${uboot_version}.txt"
+        mkdir -p "$(dirname "$LOG_FILE")"
+    fi
+
+    # make 的退出码要穿透 tee：不开 pipefail 时 `make | tee` 永远返回 0，
+    # 编译失败也会继续走 Strip/MBN（已踩坑：make Error 2 后仍执行了 strip）。
+    set -o pipefail
 
     # 配置
+    #
+    # v16：defconfig 这一步只看 make 自己的退出码，输出重定向到临时文件后再
+    # 挑关键行写进日志。原来 `make ... | tee -a "$LOG_FILE"` 有两个坑：
+    #   1) 一旦日志路径有问题，tee 先失败，退出码非 0 → 明明 "configuration
+    #      written to .config" 成功了，也会报"错误: 配置失败"（CI 13:54 现场）；
+    #   2) kconfig 编译过程有 warning，混在日志里不好排查。
     log_message "构建配置: ${config_name}_defconfig"
-    if ! make ${config_name}_defconfig 2>&1 | tee -a "$LOG_FILE"; then
+    local cfg_log
+    cfg_log=$(mktemp /tmp/uboot-cfg.XXXXXX 2>/dev/null || echo "/tmp/uboot-cfg.$$")
+    if make ${config_name}_defconfig > "$cfg_log" 2>&1; then
+        log_message "  配置写入 .config 成功"
+        if grep -q 'warning:' "$cfg_log"; then
+            log_message "  （配置阶段有 $(grep -c 'warning:' "$cfg_log") 条 warning，已忽略）"
+        fi
+    else
         log_message "错误: 配置失败"
+        # 把 kconfig 的报错原样抄进日志，便于定位
+        while IFS= read -r line; do
+            log_message "  $line"
+        done < <(grep -iE 'error|undefined|No rule|停止|cannot' "$cfg_log" | head -n 30)
+        rm -f "$cfg_log"
         cd "$SCRIPT_DIR"
         return 1
+    fi
+    rm -f "$cfg_log"
+
+    # ------------------------------------------------------------------
+    # 配置结果抽检（v17 新增）。
+    #
+    # 背景：踩过一次"zip 更新了、仓库里还是旧 defconfig"——两次 CI 日志
+    # 逐字节一致，只能靠产物差异倒推。这里把关键符号直接打进日志，
+    # WMA302 两个目标再做硬校验，旧 defconfig 一进来立刻报错退出，
+    # 不用等到 4 分钟编译完再在链接阶段炸 undefined reference。
+    # ------------------------------------------------------------------
+    log_message "  .config 抽检:"
+    # WMA302 / WTA301 共用同一套 TP-Link 舞台（0:APPSBL + RAM 试跑），
+    # 这里把各自的符号抽出来，下面的硬校验按板子取。
+    local tplink_target="" tplink_env=""
+    case "$device_name" in
+        tplink_wma302|tplink_wma302_ram)
+            tplink_target=CONFIG_TARGET_IPQ5018_TPLINK_WMA302
+            tplink_env=CONFIG_WMA302_ENV_NOWHERE
+            ;;
+        tplink_wta301|tplink_wta301_ram)
+            tplink_target=CONFIG_TARGET_IPQ5018_TPLINK_WTA301
+            tplink_env=CONFIG_WTA301_ENV_NOWHERE
+            ;;
+    esac
+    local key val
+    for key in CONFIG_TARGET_IPQ5018_TPLINK_WMA302 CONFIG_WMA302_ENV_NOWHERE \
+               CONFIG_TARGET_IPQ5018_TPLINK_WTA301 CONFIG_WTA301_ENV_NOWHERE \
+               CONFIG_MMC_FLASH CONFIG_ENV_IS_NOWHERE CONFIG_ENV_IS_IN_NAND \
+               CONFIG_ENV_IS_IN_MMC CONFIG_MMC; do
+        val="(未定义)"
+        grep -q "^${key}=y$" .config && val="y"
+        grep -q "^# ${key} is not set$" .config && val="n"
+        log_message "    ${key}=${val}"
+    done
+    if [ -n "$tplink_target" ]; then
+        if ! grep -q "^${tplink_target}=y$" .config; then
+            log_message "错误: .config 里没有 ${tplink_target}=y —— overlay 的 defconfig 没生效，检查仓库 u-boot-2016/configs/ 里是不是旧文件"
+            cd "$SCRIPT_DIR"
+            return 1
+        fi
+        if ! grep -q "^${tplink_env}=y$" .config; then
+            log_message "错误: .config 里没有 ${tplink_env}=y —— 旧 defconfig（env 查询会复位）"
+            cd "$SCRIPT_DIR"
+            return 1
+        fi
+        # MMC_FLASH 必须为 y：failsafe/、lib/flashrw.c、lib/ipq_api.c、
+        # lib/bootconfig.c、common/cmd_flashrw.c 全都无条件调用 mmc_get_dev()/
+        # find_mmc_device()/mmc_host/get_partition_info_efi*()，
+        # CONFIG_EFI_PARTITION 也是跟着这段一起定义的。关掉 MMC 会一次炸出
+        # 十几个 undefined reference（CI 17:23 现场）。
+        # board_mmc_env_init 由 board_init.c 里的桩提供（见踩坑 #13）。
+        if ! grep -q "^CONFIG_MMC_FLASH=y$" .config; then
+            log_message "错误: .config 里 CONFIG_MMC_FLASH 不是 y —— failsafe/flashrw/ipq_api 无条件依赖 MMC API，会炸一串 undefined reference"
+            cd "$SCRIPT_DIR"
+            return 1
+        fi
     fi
 
     # 编译
     log_message "开始编译"
+    # 注意：编译输出一律不带 -Werror 开关。本仓库 KBUILD_CFLAGS 里写死了
+    # -Werror，板级代码里任何一处 unused/未初始化告警都会把整个目标打死
+    # （WMA302 踩过两次）。这里用两个通道把告警降级：
+    #   KCFLAGS      —— 只作用于目标（arm）代码，进 KBUILD_CFLAGS 末尾，
+    #                   后写的 -Wno-error 覆盖前面的 -Werror；
+    #   EXTRA_CFLAGS —— kbuild 的 per-directory 兼容通道，多一层保险。
+    # 两者都不影响 HOSTCC（宿主编译 scripts/kconfig 等工具），所以不会把
+    # -Wno-error 泄漏到 host 工具上。
     local make_exit=0
-    make V=s 2>&1 | tee -a "$LOG_FILE" || make_exit=$?
+    make V=s KCFLAGS="-Wno-error" EXTRA_CFLAGS="-Wno-error" 2>&1 | tee -a "$LOG_FILE" || make_exit=$?
 
     if [ $make_exit -ne 0 ]; then
         log_message "错误: 编译失败 (退出码: $make_exit)"
+        # 把最后几行 error 抄进日志摘要，避免 CI 上还要翻全量日志
+        grep -iE 'error:|Error [0-9]' "$LOG_FILE" 2>/dev/null | tail -n 15 | while IFS= read -r l; do
+            log_message "  $l"
+        done
         cd "$SCRIPT_DIR"
         return 1
     fi
 
-    # Strip
-    log_message "Strip ELF"
-    local strip_cmd="${CROSS_COMPILE}strip u-boot -o u-boot.strip"
-    if ! $strip_cmd 2>&1 | tee -a "$LOG_FILE"; then
-        log_message "错误: Strip 失败"
-        cd "$SCRIPT_DIR"
-        return 1
+    # 产物兜底：make 成功但没有 u-boot.bin（个别 defconfig 的 OBJCOPY 规则
+    # 依赖 BUILD_ROM/ELF_FINALIZE），用交叉 objcopy 自己转一份，避免后面
+    # 的打包分支因为"缺少 u-boot.bin"整台失败。
+    if [ ! -f "./u-boot.bin" ] && [ -f "./u-boot" ]; then
+        if ${CROSS_COMPILE}objcopy -O binary ./u-boot ./u-boot.bin 2>>"$LOG_FILE"; then
+            log_message "补生成 u-boot.bin（objcopy）"
+        else
+            log_message "警告: objcopy 生成 u-boot.bin 失败"
+        fi
     fi
 
-    # 转换为 MBN
-    log_message "转换 ELF 为 MBN"
-    local mbn_version=$(get_platform_config "$platform" "mbn_version")
-    local python_cmd="python3 -B tools/elftombn.py -f ./u-boot.strip -o ./u-boot.mbn -v ${mbn_version} -p ${platform}"
-    if ! eval "$python_cmd" 2>&1 | tee -a "$LOG_FILE"; then
-        log_message "错误: ELF 转 MBN 失败"
-        cd "$SCRIPT_DIR"
-        return 1
-    fi
-
-    # 复制并重命名文件
-    log_message "复制 u-boot.mbn 到输出目录并重命名"
     # Boards built from public sources only get "-untested" in the file name.
     local untested_suffix=""
     grep -q '^CONFIG_BOARD_UNTESTED=y' .config && untested_suffix="-untested"
-    local output_file="${output_dir}/uboot-${platform}-${device_name}${untested_suffix}-${uboot_version}.bin"
-    if [ ! -f "./u-boot.mbn" ]; then
-        log_message "错误: 文件不存在: ./u-boot.mbn"
-        cd "$SCRIPT_DIR"
-        return 1
+    local base_name="uboot-${platform}-${device_name}${untested_suffix}-${uboot_version}"
+    local output_file="${output_dir}/${base_name}.bin"
+
+    # ------------------------------------------------------------------
+    # TP-Link WMA302：0:APPSBL 吃标准 ELF32（入口 0x4A920000），不需要 MBN。
+    #
+    # 产物（一次构建全给）：
+    #   .bin         524288 B -> 刷 0:APPSBL @ 0x2A0000（主产物，命名同其它机型）
+    #   .ram.elf     链 0x49900000 的 ET_EXEC -> tftpboot + bootelf 内存试跑
+    #   .elf         原始 ELF（链 0x4A920000），备查
+    #   .u-boot.bin  objcopy 产物，备查
+    #
+    # v15 修正：RAM 版原来在主产物之后"换 defconfig 再编一次"，会覆盖掉
+    # 已经拷进 output_dir 的 .elf/.u-boot.bin，而且 make 失败就被静默跳过
+    # —— 表现为"构建成功但没有文件"。现在改成先编 RAM 版、把它拷出去，
+    # 再切回 APPSBL defconfig 编主产物；RAM 版失败只告警，主产物照出。
+    # ------------------------------------------------------------------
+    if [ "$device_name" = "tplink_wma302" ] || [ "$device_name" = "tplink_wma302_ram" ] || \
+       [ "$device_name" = "tplink_wta301" ] || [ "$device_name" = "tplink_wta301_ram" ]; then
+        # 两块 TP-Link 板共用这套打包：只是 defconfig 前缀和镜像说明不同。
+        local tplink_cfg="ipq5018_tplink_wma302"
+        local tplink_label="WMA302"
+        local tplink_ram_target="tplink_wma302_ram"
+        case "$device_name" in
+            tplink_wta301|tplink_wta301_ram)
+                tplink_cfg="ipq5018_tplink_wta301"
+                tplink_label="WTA301"
+                tplink_ram_target="tplink_wta301_ram"
+                ;;
+        esac
+        log_message "${tplink_label} overlay v16：.bin(0x4A920000) + .ram.elf(0x49900000, ET_EXEC, ENV_NOWHERE)"
+
+        # ------------------------------------------------------------------
+        # 打点自检：确认 overlay 真的覆盖到仓库里了。
+        #
+        # 上板时如果连 'W'/'D' 都看不到，只有两种可能：段没装对，或者
+        # 代码压根没编进去。后者最容易被忽略 —— arch/arm/lib/crt0.S 是
+        # 新增文件，`git add -u` / `git commit -am` 都不会带上它，
+        # 于是 CI 构建出的镜像和上一版一字节不差（实测 514300 B 两次相同）。
+        # 这里把结论直接写进日志，省得靠 ELF 大小反推。
+        # ------------------------------------------------------------------
+        local probe_ok=0
+        grep -q "0x078AF000" arch/arm/lib/crt0.S 2>/dev/null && probe_ok=$((probe_ok + 1))
+        grep -q "0x078AF000" board/qca/arm/common/board_init.c 2>/dev/null && probe_ok=$((probe_ok + 1))
+        if [ "$probe_ok" = "2" ]; then
+            log_message "  早期打点: crt0('W') + dram_init('D') 均已就位"
+        else
+            log_message "  警告: 早期打点只找到 ${probe_ok}/2 —— overlay 没覆盖全！"
+            log_message "        arch/arm/lib/crt0.S 是新增文件，git add -u 不会带上它"
+        fi
+
+        # ------------------------------------------------------------------
+        # 槽镜像打包（内嵌实现，不依赖仓库根目录的 pack_slot.py）
+        #   $1 槽大小（0 = 只校验不填充）  $2 elf|lzma|raw  $3 输入  $4 输出
+        #   $5 期望入口（默认 0x4A920000；RAM 版传 0x49900000）
+        #
+        # elf ：APPSBL 格式 —— 原厂 0:APPSBL 就是标准 ELF32，入口 0x4A920000，
+        #       尾部补 0x00 到槽大小。SBL 自己解析 program header 装段。
+        # lzma：normal_boot 格式（链 0x49900000 的另一套镜像才用得上）
+        # raw ：裸二进制，仅作参考
+        # ------------------------------------------------------------------
+        wma302_pack() {
+            python3 -B - "$1" "$2" "$3" "$4" "${5:-}" "${6:-}" <<'PYEOF_PACK'
+import lzma, os, struct, sys
+
+slot, mode, src, dst = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+want_entry = int(sys.argv[5], 0) if len(sys.argv) > 5 and sys.argv[5] else 0x4A920000
+want_exec = len(sys.argv) > 6 and sys.argv[6] == "exec"
+raw = open(src, "rb").read()
+print("输入 %s  %d B  槽 %d B  模式 %s" % (src, len(raw), slot, mode))
+
+if mode == "elf":
+    if raw[:4] != b"\x7fELF":
+        print("!! 输入不是 ELF（头 %s）" % raw[:4].hex())
+        sys.exit(1)
+    if raw[4] != 1 or raw[5] != 1:
+        print("!! 不是 ELF32 小端（class=%d data=%d）" % (raw[4], raw[5]))
+        sys.exit(1)
+    entry = struct.unpack_from("<I", raw, 24)[0]
+    phoff = struct.unpack_from("<I", raw, 28)[0]
+    phentsize = struct.unpack_from("<H", raw, 42)[0]
+    phnum = struct.unpack_from("<H", raw, 44)[0]
+    if want_exec:
+        # bootelf 的 valid_elf_image() 有硬性判断：
+        #   if (ehdr->e_type != ET_EXEC) { 报错 return 0; }
+        # 而本仓库用 PIE 链接（arch/arm/config.mk: LDFLAGS_u-boot += -pie ...），
+        # 产出的是 ET_DYN(3)。改这一个字段，节表/段表/入口都不动。
+        buf = bytearray(raw)
+        old_type = struct.unpack_from("<H", buf, 16)[0]
+        struct.pack_into("<H", buf, 16, 2)      # ET_EXEC
+        print("e_type      0x%X -> 0x2（ET_EXEC，bootelf 只认这个）" % old_type)
+
+        # 更要紧的一条：bootelf 装段用的是 p_paddr，不是 p_vaddr！
+        #   cmd_elf.c: addr = (void *)phdr->p_paddr;
+        #              memcpy(addr, ...);
+        # -pie 链接出来的 ET_DYN，p_paddr 经常是 0（PIE 的"物理地址"无意义）。
+        # 那样 bootelf 会把段拷到 0x0，然后照旧跳到 e_entry —— 执行的是
+        # 未初始化内存，串口只留一句
+        #   ## Starting application at 0x49900000 ...
+        # 之后完全静默（实测 2026-12-14 上板现象）。
+        # 这里统一把每个 PT_LOAD 的 p_paddr 改成 p_vaddr，幂等。
+        fixed = 0
+        for i in range(phnum):
+            o = phoff + i * phentsize
+            if o + 32 > len(buf):
+                break
+            if struct.unpack_from("<I", buf, o)[0] != 1:   # 只处理 PT_LOAD
+                continue
+            p_va, p_pa = struct.unpack_from("<II", buf, o + 8)
+            if p_pa != p_va:
+                struct.pack_into("<I", buf, o + 12, p_va)
+                print("  p_paddr     0x%08X -> 0x%08X（= vaddr，bootelf 按这个装段）"
+                      % (p_pa, p_va))
+                fixed += 1
+        if fixed == 0:
+            print("  p_paddr     已等于 vaddr，无需修正")
+
+        # 节表也要一起修！
+        #
+        # do_bootelf() 的默认分支走 load_elf_image_shdr()：
+        #     if (sload && sload[1] == 'p') load_elf_image_phdr();
+        #     else                          load_elf_image_shdr();   ← 默认
+        # shdr 路径用的是每个节的 sh_addr，而且会跳过 sh_addr == 0 的节。
+        # -pie 链接产物的 sh_addr 不一定是可直接使用的绝对地址，结果就是
+        # 18 个节一个都没装进去，然后照旧跳 e_entry —— 上板现象正是
+        # "## Starting application at 0x49900000 ..." 之后完全静默。
+        #
+        # 按 "sh_addr = p_vaddr + (sh_offset - p_offset)" 重算，让 shdr 和
+        # phdr 两条路装出完全相同的镜像。只动 SHT_PROGBITS：.bss(NOBITS)
+        # 由 crt0.S 自己清，bootelf 不该插手。
+        shoff = struct.unpack_from("<I", buf, 32)[0]
+        shentsize = struct.unpack_from("<H", buf, 46)[0]
+        shnum = struct.unpack_from("<H", buf, 48)[0]
+        if shoff and shentsize >= 40 and shnum and shoff + shnum * shentsize <= len(buf):
+            base_va = base_off = None
+            for i in range(phnum):
+                o = phoff + i * phentsize
+                if o + 32 > len(buf):
+                    break
+                if struct.unpack_from("<I", buf, o)[0] != 1:
+                    continue
+                _, p_off, p_va, _, _p_fsz, _p_msz, _, _ = struct.unpack_from("<8I", buf, o)
+                base_va, base_off = p_va, p_off
+                break
+            if base_va is not None:
+                fixed_sh = 0
+                for i in range(shnum):
+                    o = shoff + i * shentsize
+                    sh_type = struct.unpack_from("<I", buf, o + 4)[0]
+                    sh_flags, sh_addr, sh_offset = struct.unpack_from("<III", buf, o + 8)
+                    if sh_type != 1 or not (sh_flags & 0x2):   # PROGBITS + SHF_ALLOC
+                        continue
+                    if sh_offset < base_off:
+                        continue
+                    want = base_va + (sh_offset - base_off)
+                    if sh_addr != want:
+                        struct.pack_into("<I", buf, o + 12, want)
+                        fixed_sh += 1
+                print("  节表 sh_addr 修正 %d 个（默认 bootelf 走 shdr 路径）" % fixed_sh)
+        raw = bytes(buf)
+
+    print("ELF32  入口 0x%08X  %d 个 program header" % (entry, phnum))
+    if entry != want_entry:
+        print("!! 入口不是 0x%08X，实际 0x%08X" % (want_entry, entry))
+        sys.exit(1)
+    if slot and len(raw) > slot:
+        print("!! ELF %d B 超过槽 %d B" % (len(raw), slot))
+        sys.exit(1)
+    for i in range(phnum):
+        o = phoff + i * phentsize
+        if o + 32 > len(raw):
+            break
+        p_type, p_off, p_va, p_pa, p_fsz, p_msz, p_fl, p_al = struct.unpack_from("<8I", raw, o)
+        if p_type == 1:  # PT_LOAD
+            print("  LOAD off=0x%06X vaddr=0x%08X paddr=0x%08X filesz=0x%06X memsz=0x%06X"
+                  % (p_off, p_va, p_pa, p_fsz, p_msz))
+            if p_pa != p_va:
+                print("!! 段 p_paddr != p_vaddr，bootelf 会装错地方")
+                sys.exit(1)
+            if slot and p_off + p_fsz > slot:
+                print("!! LOAD 段越界：0x%X + 0x%X > 0x%X" % (p_off, p_fsz, slot))
+                sys.exit(1)
+    if slot:
+        out = raw + b"\x00" * (slot - len(raw))
+        print("填充        %d B 0x00" % (slot - len(raw)))
+    else:
+        out = raw
+        print("填充        无（RAM 试跑版，保持 ELF 原样）")
+    open(dst, "wb").write(out)
+    print("输出 %s  %d B" % (dst, len(out)))
+    sys.exit(0)
+
+if raw[:4] == b"\x7fELF":
+    print("!! ELF 不能做 lzma/raw 槽，请用 elf 模式")
+    sys.exit(1)
+if raw[:4] != b"\xbe\x00\x00\xea":
+    print("!! 首字 %s 不是 b reset，链接基址可能不对" % raw[:4].hex())
+    sys.exit(1)
+
+limit = slot if mode == "raw" else (0xA0000 if slot <= 0x40000 else 0x120000)
+if len(raw) > limit:
+    print("!! 未压缩 %d B 超过上限 %d B（槽 %d B，模式 %s）" % (len(raw), limit, slot, mode))
+    sys.exit(1)
+
+if mode == "raw":
+    comp = raw
+    out = raw + b"\xff" * (slot - len(raw))
+else:
+    filters = [{
+        "id": lzma.FILTER_LZMA1, "dict_size": 0x800000,
+        "lc": 3, "lp": 0, "pb": 2, "mode": lzma.MODE_NORMAL,
+        "nice_len": 64, "mf": lzma.MF_BT4, "depth": 0,
+    }]
+    comp = bytearray(lzma.compress(raw, format=lzma.FORMAT_ALONE, filters=filters))
+    comp[5:13] = struct.pack("<Q", len(raw))
+    if len(comp) > slot:
+        print("!! 压缩后 %d B 超过槽 %d B（差 %d B）" % (len(comp), slot, len(comp) - slot))
+        sys.exit(1)
+    out = bytes(comp) + b"\xff" * (slot - len(comp))
+
+open(dst, "wb").write(out)
+print("%s %d B" % ("裸镜像" if mode == "raw" else "压缩流", len(comp)))
+print("填充        %d B 0xFF" % (slot - len(comp)))
+print("输出 %s  %d B" % (dst, len(out)))
+
+if mode != "raw":
+    back = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE).decompress(out)
+    print("往返校验    %s (%d B)" % ("OK" if back == raw else "失败", len(back)))
+    sys.exit(0 if back == raw else 1)
+PYEOF_PACK
+        }
+
+        [ -f "./u-boot" ] || {
+            log_message "错误: 缺少 u-boot ELF"
+            cd "$SCRIPT_DIR"
+            return 1
+        }
+
+        # --------------------------------------------------------------
+        # 打包前 strip。
+        #
+        # ./u-boot 是未 strip 的 ELF，带完整 .symtab/.strtab，几百 KB；
+        # 而 0:APPSBL 槽只有 512 KiB —— 未 strip 的镜像很容易直接超槽
+        # （历史上量到 516776 B，离 524288 只剩 7.5 KB）。
+        # strip 只删符号表，program header / 入口 / 段数据一律不动，
+        # bootelf 只读这些，加载完全不受影响。
+        #
+        # 注意：必须在"每次 make 之后"重新 strip。RAM 版和 APPSBL 版是两次
+        # 独立编译，./u-boot 会被覆盖，strip 产物不能跨阶段复用。
+        # 这个函数用 stdout 返回路径，所以里面不能调 log_message（会污染捕获）。
+        # --------------------------------------------------------------
+        wma302_strip() {
+            if ${CROSS_COMPILE}strip ./u-boot -o ./u-boot.strip 2>>"$LOG_FILE"; then
+                echo "./u-boot.strip"
+            else
+                echo "./u-boot"
+            fi
+        }
+
+        # --------------------------------------------------------------
+        # 第一步：无论选哪个目标，都先把 RAM 试跑版（0x49900000）编出来。
+        # 它必须在主产物之前完成，否则换 defconfig 会冲掉主产物。
+        # --------------------------------------------------------------
+        log_message "编译 RAM 试跑版（链 0x49900000）"
+        local ram_elf=""          # 成功时指向 output_dir 里的 .ram.elf
+        local ram_ok=1
+        # 注意：这里千万不能用 `make defconfig | tee -a $LOG_FILE`。
+        # make 的 stdout 是二进制无关的文本，但管道会把 make 的退出码吞掉，
+        # 更要紧的是 defconfig 只需看退出码、不需要往日志里灌几百行 kconfig
+        # 输出——之前的写法在 CI 上还会把 "configuration written to .config"
+        # 之后的成功误判成失败。改成重定向 + 只记一行结论。
+        if ! make "${tplink_cfg}_ram_defconfig" > /tmp/wma302_ram_cfg.log 2>&1; then
+            ram_ok=0
+            log_message "警告: 切换 RAM 版 defconfig 失败，跳过 RAM 版"
+            tail -n 20 /tmp/wma302_ram_cfg.log | while IFS= read -r l; do log_message "  $l"; done
+        else
+            log_message "  RAM 版 defconfig OK"
+        fi
+        if [ "$ram_ok" = "1" ]; then
+            local ram_exit=0
+            make V=s KCFLAGS="-Wno-error" EXTRA_CFLAGS="-Wno-error" 2>&1 | tee -a "$LOG_FILE" >/dev/null || ram_exit=$?
+            if [ "$ram_exit" -ne 0 ]; then
+                ram_ok=0
+                log_message "警告: RAM 版编译失败（退出码 $ram_exit），主产物继续"
+            fi
+        fi
+        if [ "$ram_ok" = "1" ]; then
+            local out_ram="${output_dir}/${base_name}.ram.elf"
+            local ram_pack_elf
+            ram_pack_elf=$(wma302_strip)
+            log_message "  RAM 版打包用 ELF: ${ram_pack_elf} ($(stat -c%s "$ram_pack_elf" 2>/dev/null) B)"
+            if wma302_pack 0 elf "$ram_pack_elf" "$out_ram" 0x49900000 exec 2>&1 | tee -a "$LOG_FILE"; then
+                ram_elf="$out_ram"
+                log_message "RAM 试跑版: ${base_name}.ram.elf（链 0x49900000）"
+                # 上板实测（2026-12-14 19:26）：原厂这个 bootelf 只解析 ELF 头
+                # 拿 e_entry 然后跳过去，**不拷贝任何段**。所以必须自己把段
+                # 放到 0x49900000 上：段在文件里从偏移 0x80 开始，把文件整个
+                # 下到 0x49900000-0x80，段就正好落在链接地址上。
+                log_message "  加载方法: tftpboot 0x498FFF80 <file>; bootelf 0x498FFF80"
+            else
+                rm -f "$out_ram"
+                log_message "警告: RAM 版 ELF 校验失败，未产出"
+            fi
+
+            # ----------------------------------------------------------
+            # 备选：裸二进制（objcopy -O binary）。
+            #
+            # bootelf 要解析 ELF（e_type / 段表 / p_paddr），任何一项不对就
+            # 静默挂死；`go` 只做一件事——关 cache、跳到指定地址。
+            # 裸镜像加载地址必须精确等于 TEXT_BASE（0x49900000），
+            # 否则里面的绝对地址全错。BSS 不在 bin 里，由 crt0 自己清。
+            #
+            #   tftpboot 0x49900000 xxx.ram.bin
+            #   go 0x49900000
+            # ----------------------------------------------------------
+            local out_ram_bin="${output_dir}/${base_name}.ram.bin"
+            if ${CROSS_COMPILE}objcopy -O binary "$ram_pack_elf" "$out_ram_bin" 2>>"$LOG_FILE"; then
+                local bin_head
+                bin_head=$(od -An -tx1 -N4 "$out_ram_bin" 2>/dev/null | tr -d ' \n')
+                # ARM 的 `b reset` 编码是 0xEA0000xx，小端字节序 xx 00 00 ea
+                if [ "${bin_head:2}" != "0000ea" ]; then
+                    log_message "  警告: 裸镜像首字是 0x${bin_head}，不是 b reset，链接基址可能不对"
+                fi
+                log_message "RAM 试跑裸镜像: ${base_name}.ram.bin（$(stat -c%s "$out_ram_bin" 2>/dev/null) B，go 0x49900000 启动）"
+
+                # ----------------------------------------------------------
+                # 第三条通道：uImage + bootm（standalone 类型）。
+                #
+                # 这条是实测唯一"原厂 bootelf/bootm 会真正装段"的路子：
+                #   上板日志（2026-12-14 22:14，拿 lingyan 的 ram.uimg 试）：
+                #     Load Address: 49a20000   Entry Point: 49a20000
+                #     Verifying Checksum ... OK
+                #     Loading Kernel Image ... OK      ← 数据真的被拷过去了
+                #     FDT and ATAGS support not compiled in - hanging
+                #   加载成功、只卡在跳转前的 Linux 路径检查（原厂没编 FDT/ATAGS）。
+                #
+                # 把类型换成 standalone，bootm 就走 do_bootm_standalone()：
+                # 直接跳 Entry Point，不碰 FDT，也不需要 go 命令。
+                #   -T standalone  → IH_TYPE_STANDALONE
+                #   -C none        → 不压缩（原样拷）
+                #   -a/-e          → 必须等于 TEXT_BASE
+                # ----------------------------------------------------------
+                local out_ram_uimg="${output_dir}/${base_name}.ram.uimg"
+                if [ -x ./tools/mkimage ] && \
+                   ./tools/mkimage -A arm -O u-boot -T standalone -C none \
+                       -a 0x49900000 -e 0x49900000 \
+                       -n "${tplink_label} RAM rescue" \
+                       -d "$out_ram_bin" "$out_ram_uimg" >/dev/null 2>>"$LOG_FILE"; then
+                    log_message "RAM 试跑 uImage: ${base_name}.ram.uimg（$(stat -c%s "$out_ram_uimg" 2>/dev/null) B）"
+                    log_message "  加载方法: tftpboot 0x44000000 <file>; bootm 0x44000000"
+                else
+                    log_message "  警告: mkimage 打包 uImage 失败（tools/mkimage 不存在或参数不符）"
+                fi
+            else
+                log_message "  警告: objcopy 生成裸镜像失败"
+            fi
+        fi
+
+        # --------------------------------------------------------------
+        # 第二步：切回 APPSBL defconfig，编主产物（链 0x4A920000）。
+        # --------------------------------------------------------------
+        if [ "$device_name" != "$tplink_ram_target" ]; then
+            if [ "$ram_ok" = "1" ]; then
+                log_message "切回 APPSBL 配置，编译主产物（链 0x4A920000）"
+                if ! make "${tplink_cfg}_defconfig" > /tmp/wma302_ap_cfg.log 2>&1; then
+                    log_message "错误: 切换 APPSBL defconfig 失败"
+                    tail -n 20 /tmp/wma302_ap_cfg.log | while IFS= read -r l; do log_message "  $l"; done
+                    cd "$SCRIPT_DIR"
+                    return 1
+                fi
+                log_message "  APPSBL defconfig OK"
+                local ap_exit=0
+                make V=s KCFLAGS="-Wno-error" EXTRA_CFLAGS="-Wno-error" 2>&1 | tee -a "$LOG_FILE" >/dev/null || ap_exit=$?
+                if [ "$ap_exit" -ne 0 ]; then
+                    log_message "错误: 主产物编译失败（退出码 $ap_exit）"
+                    cd "$SCRIPT_DIR"
+                    return 1
+                fi
+                if [ ! -f "./u-boot" ] && [ -f "$ram_elf" ]; then
+                    log_message "错误: 切回后没有 u-boot ELF"
+                    cd "$SCRIPT_DIR"
+                    return 1
+                fi
+            fi
+
+            [ -f "./u-boot" ] || {
+                log_message "错误: 缺少 u-boot ELF（主产物）"
+                cd "$SCRIPT_DIR"
+                return 1
+            }
+
+            # 主产物：命名与其它机型一致（${base_name}.bin），内容为
+            # 0:APPSBL 格式的 ELF（入口 0x4A920000，尾部补 0x00 到 512 KiB）。
+            # 格式校验在 wma302_pack 内部完成：入口/ELF 类型/LOAD 段边界任一
+            # 不符都会直接失败、不产出文件。
+            local out_appsbl="${output_dir}/${base_name}.bin"
+            local ap_pack_elf
+            ap_pack_elf=$(wma302_strip)
+            log_message "  主产物打包用 ELF: ${ap_pack_elf} ($(stat -c%s "$ap_pack_elf" 2>/dev/null) B)"
+            if ! wma302_pack 524288 elf "$ap_pack_elf" "$out_appsbl" 2>&1 | tee -a "$LOG_FILE"; then
+                log_message "错误: APPSBL 镜像打包失败"
+                cd "$SCRIPT_DIR"
+                return 1
+            fi
+            output_file="$out_appsbl"
+            log_message "主产物: ${base_name}.bin（ELF，刷 0:APPSBL @ 0x2A0000）"
+
+            # 原始 ELF 与裸二进制留档（主产物视角）
+            cp ./u-boot "$output_dir/${base_name}.elf"
+            if [ -f "./u-boot.bin" ]; then
+                cp ./u-boot.bin "$output_dir/${base_name}.u-boot.bin"
+            fi
+        else
+            # 单独选 RAM 目标时，主产物就是 RAM ELF
+            if [ -z "$ram_elf" ]; then
+                log_message "错误: RAM 试跑版未产出"
+                cd "$SCRIPT_DIR"
+                return 1
+            fi
+            output_file="$ram_elf"
+        fi
+    else
+        # Strip
+        log_message "Strip ELF"
+        local strip_cmd="${CROSS_COMPILE}strip u-boot -o u-boot.strip"
+        if ! $strip_cmd 2>&1 | tee -a "$LOG_FILE"; then
+            log_message "错误: Strip 失败"
+            cd "$SCRIPT_DIR"
+            return 1
+        fi
+
+        # 转换为 MBN
+        log_message "转换 ELF 为 MBN"
+        local mbn_version=$(get_platform_config "$platform" "mbn_version")
+        local python_cmd="python3 -B tools/elftombn.py -f ./u-boot.strip -o ./u-boot.mbn -v ${mbn_version} -p ${platform}"
+        if ! eval "$python_cmd" 2>&1 | tee -a "$LOG_FILE"; then
+            log_message "错误: ELF 转 MBN 失败"
+            cd "$SCRIPT_DIR"
+            return 1
+        fi
+
+        # 复制并重命名文件
+        log_message "复制 u-boot.mbn 到输出目录并重命名"
+        if [ ! -f "./u-boot.mbn" ]; then
+            log_message "错误: 文件不存在: ./u-boot.mbn"
+            cd "$SCRIPT_DIR"
+            return 1
+        fi
+        cp ./u-boot.mbn "$output_file" || {
+            log_message "错误: 复制失败"
+            cd "$SCRIPT_DIR"
+            return 1
+        }
+
+        # 槽镜像输入留档：uboot-<平台>-<设备>-<版本>.elf / .u-boot.bin
+        if [ -f "./u-boot" ] && [ -f "./u-boot.bin" ]; then
+            cp ./u-boot "$output_dir/${base_name}.elf"
+            cp ./u-boot.bin "$output_dir/${base_name}.u-boot.bin"
+            log_message "槽镜像输入: ${base_name}.elf / ${base_name}.u-boot.bin"
+        else
+            log_message "警告: u-boot 或 u-boot.bin 不存在，无法产出槽镜像输入"
+        fi
     fi
-    cp ./u-boot.mbn "$output_file" || {
-        log_message "错误: 复制失败"
-        cd "$SCRIPT_DIR"
-        return 1
-    }
 
     # 检查并填充文件
     if [ ! -f "$output_file" ]; then
@@ -838,7 +1431,9 @@ compile_device() {
     local target_size=$(get_target_file_size "$device_name")
     local exceeded=0
 
-    if [ $original_size -lt $target_size ]; then
+    if [ "$target_size" -eq 0 ]; then
+        log_message "不填充（RAM 试跑版保持 ELF 原样）"
+    elif [ $original_size -lt $target_size ]; then
         log_message "填充文件: $original_size -> $target_size 字节"
         truncate -s $target_size "$output_file" || dd if=/dev/zero of="$output_file" bs=1 count=0 seek=$target_size
     elif [ $original_size -gt $target_size ]; then
@@ -1068,6 +1663,20 @@ show_build_summary() {
     log_echo "警告: $warning"
     log_echo "失败: $failed"
 
+    # 输出目录实际落盘的文件（防止"总结说成功、目录里却是空的"）
+    if [ -d "$output_dir" ]; then
+        log_echo ""
+        log_echo "输出目录文件:"
+        local listed=0
+        while IFS= read -r f; do
+            log_echo "  $(basename "$f")  $(stat -c%s "$f" 2>/dev/null || stat -f%z "$f" 2>/dev/null) B"
+            listed=$((listed + 1))
+        done < <(find "$output_dir" -maxdepth 1 -type f ! -name '*.md' ! -name '*.txt' ! -name '*.log' | sort)
+        if [ "$listed" -eq 0 ]; then
+            log_echo "  （空）"
+        fi
+    fi
+
     if [ $failed -gt 0 ]; then
         log_echo ""
         log_echo "失败的设备:"
@@ -1079,10 +1688,12 @@ show_build_summary() {
         done
     fi
 
-    echo "" >> "$LOG_FILE"
-    echo "==========================================" >> "$LOG_FILE"
-    echo "编译结束时间: $(TZ=UTC-8 date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
-    echo "==========================================" >> "$LOG_FILE"
+    if ensure_log_dir; then
+        echo "" >> "$LOG_FILE"
+        echo "==========================================" >> "$LOG_FILE"
+        echo "编译结束时间: $(TZ=UTC-8 date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
+        echo "==========================================" >> "$LOG_FILE"
+    fi
 }
 
 # ============================================

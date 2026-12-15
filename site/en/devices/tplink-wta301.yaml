@@ -1,0 +1,56 @@
+vendor: TP-Link
+family: TP-Link WTA301
+summary: "TP-Link WTA301 v1.1 (the China Telecom AX3000, IPQ5018 + RTL8367S). The device tree was checked item by item against the stock printenv, the kernel device tree and the partition table; the serial, button and LED GPIOs come from the live board. Only offline checks were done: it has not been run from RAM and nothing has been written to flash."
+brief: "Offline checks only; not run yet, never written to flash, Ethernet fixed-link rate unconfirmed"
+aliases: [WTA301, China Telecom AX3000, TP-Link WTA301 v1.1]
+boot_console: "eth1 fixed link 2500M Full duplex"
+hardware:
+- label: Board class
+  value: AP-MP03.3-M1, machine id `0x08040000`
+- label: Flash
+  value: 128 MiB SPI NAND
+- label: Memory
+  value: 256 MiB DDR3
+- label: Network
+  value: 'RTL8367S gigabit switch, reset GPIO26, reference clock GPIO39; the CPU port is a fixed link into GMAC1 (`0x39D00000`)'
+- label: Serial console
+  value: GPIO28/29 (`blsp0_uart1`), 115200 8N1
+- label: Buttons
+  value: Reset GPIO20, WPS GPIO17 (both active low)
+- label: LEDs
+  value: 'power 30, status 46 (stock U-Boot side); the kernel side measured 19/10/11/13/38 - the two sets need checking on hardware'
+- label: Boot slot
+  value: '`0:APPSBL` at `0x2A0000`, 512 KiB, a plain ELF32 (not an MBN)'
+tested:
+- 'Offline checks: the device tree was compared with the stock printenv, the kernel device tree and the partition table (machine id, FIT configuration name, console, MDIO, buttons, LEDs, boot slot position and size)'
+- 'Offline checks: the slot image packer (ELF rewrite, entry and segment boundary checks, standalone uImage) has host unit tests, shared with the WMA302'
+not_tested:
+- 'The RAM trial - this build has not been run on any WTA301 yet'
+- 'The Ethernet fixed-link rate: the stock level-1 U-Boot prints 2.5G, while the kernel device tree of the same board uses SGMII 1000; both need confirming on hardware'
+- 'Cold boot after the image was written to `0:APPSBL`'
+- 'The real offset of the MAC inside `0:factory_info`; offset 0 is assumed for now'
+- Buttons and LEDs
+warnings:
+- 'Nobody has run this board yet. The `0:APPSBL` copy on this router is a **single** one: a bad write leaves the router without even a stock U-Boot, and only a programmer can recover it. Run the RAM trial below first, and back the slot up as the steps say.'
+- 'The file that goes into `0:APPSBL` is a **plain ELF32**, not an MBN. Do not mix it with the `.mbn` of other models, and do not write an MBN into this slot.'
+- 'The factory has two U-Boot levels: `0:APPSBL` (`0x2A0000`) and `normal_boot` (`0x4700000`). Before writing, run `version` in the stock command line to see which level is running now; writing to the wrong place can overwrite the one that is running.'
+- 'The Ethernet part only covers the IPQ side of the fixed link. The switch is left exactly as the stock level-1 U-Boot left it; this U-Boot never resets or re-initialises it.'
+- 'On this router this U-Boot only does one thing: it gets U-Boot itself running. The web rescue page, the TP-Link dual-system slot switching and saving the environment are not enabled - the partition table has no `0:APPSBLENV`, so the environment lives in RAM only and `saveenv` does nothing.'
+slots:
+  note: 'This U-Boot goes into `0:APPSBL` (`0x2A0000`, 512 KiB), which is the first level of the factory two-stage boot chain. The factory `normal_boot` / `normal_boot_bak` slots and the `boot_flag` (`0x4000000`) selection are not implemented by this U-Boot, and are not planned.'
+install:
+  flow: nand-slot
+ttl:
+  pins: GPIO28/29 (`blsp0_uart1`)
+  prompt: "IPQ5018#"
+  port: LAN port
+notes:
+  prepare: 'Make sure your unit is a WTA301: `cat /proc/device-tree/model` in the stock shell should read `TP-Link WTA301`, and the machine id is `0x08040000`. The China Telecom WTA301 and the China Mobile WMA302 are different boards; their firmware is not interchangeable.'
+  backup: 'The backup covers the `0:APPSBL` cell (512 KiB). The factory keeps a single copy, with no second one to fall back to.'
+  flash: 'The slot is written from the **stock** U-Boot; this U-Boot has no `nand write` command. Check that the prompt reads `IPQ5018#` and not `WTA301#` before writing.'
+  rescue: 'If the router does not boot after the write: connect TTL, interrupt it and see whether you get the stock U-Boot or the new one. If the stock one is still there the write did not take effect and you can repeat it; if it is gone, only a programmer is left.'
+links:
+- text: IPQ50XX-Uboot repository
+  url: https://github.com/FlyFish-go/IPQ50XX-Uboot
+- text: Submit a trial report
+  url: https://github.com/FlyFish-go/IPQ50XX-Uboot/issues/new?template=board-report.yml

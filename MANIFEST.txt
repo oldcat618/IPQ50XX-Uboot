@@ -1,0 +1,44 @@
+TP-Link WTA301 / IPQ50XX-Uboot - files to commit
+base: repo.zip (upstream snapshot, no WMA302)  ->  current tree
+
+change who    sha256(12)           bytes  path
+----------------------------------------------------------------------------------------------------
+MOD    WTA301 c2fccc828f91          2990  .github/workflows/build-and-release.yml
+MOD    WTA301 a0b12bba18a2          5453  .github/workflows/build.yml
+MOD    WTA301 a08ee6365bb5         77689  build.sh
+NEW    WMA302 7a741257227a          5802  pack_slot.py
+MOD    WTA301 f5499de30d29          8198  release-tools/ci-build.sh
+NEW    WMA302 1e45f0176906          3208  release-tools/test_wma302_slot.py
+NEW    WMA302 9f25f14b23b7         11846  release-tools/wma302_slot.py
+MOD    WTA301 c7e77b912f54        111221  site/build.py
+NEW    WTA301 c398c9bd3f45          4625  site/devices/tplink-wma302.yaml
+NEW    WTA301 3f358582f8a5          4627  site/devices/tplink-wta301.yaml
+NEW    WTA301 3582b213c52e          4627  site/en/devices/tplink-wma302.yaml
+NEW    WTA301 633ff298da6e          4679  site/en/devices/tplink-wta301.yaml
+NEW    WMA302 5a4d22a5332e          6053  tools/elftombn.py
+MOD    WTA301 a03c5b132436         19097  u-boot-2016/arch/arm/dts/Makefile
+NEW    WMA302 e49e89359c20          5794  u-boot-2016/arch/arm/dts/ipq5018-tplink-wma302.dts
+NEW    WTA301 831f5ede47e4          8121  u-boot-2016/arch/arm/dts/ipq5018-tplink-wta301.dts
+MOD    WTA301 c167e95c84f3          6745  u-boot-2016/arch/arm/lib/crt0.S
+MOD    WTA301 ad5369392015         23753  u-boot-2016/board/ipq5018/Kconfig
+MOD    WTA301 3ff7c83f3730         18902  u-boot-2016/board/qca/arm/common/board_init.c
+MOD    WMA302 a2b230ff5e1d         13071  u-boot-2016/board/qca/arm/common/ethaddr.c
+MOD    WTA301 67881652eff8         57039  u-boot-2016/board/qca/arm/ipq5018/ipq5018.c
+MOD    WTA301 27496fbd3b27         21598  u-boot-2016/board/qca/arm/ipq5018/ipq5018.h
+NEW    WMA302 dafe5beca13c          6050  u-boot-2016/configs/ipq5018_tplink_wma302_defconfig
+NEW    WMA302 2ee7c65068e4          6194  u-boot-2016/configs/ipq5018_tplink_wma302_ram_defconfig
+NEW    WTA301 51b657b9869a          6050  u-boot-2016/configs/ipq5018_tplink_wta301_defconfig
+NEW    WTA301 e8d2ecc04a8f          6194  u-boot-2016/configs/ipq5018_tplink_wta301_ram_defconfig
+MOD    WMA302 1df696beaada          5255  u-boot-2016/drivers/net/Makefile
+MOD    WTA301 e0545764dcd2         30698  u-boot-2016/drivers/net/ipq5018/ipq5018_gmac.c
+MOD    WTA301 808f73a98352         15268  u-boot-2016/failsafe/modules/sysinfo.c
+MOD    WTA301 dadacc25760c         15385  u-boot-2016/include/configs/ipq5018.h
+NEW    WMA302 7136218f1ccb          4187  verify_slot.py
+
+legend
+  WTA301  : added/changed by the WTA301 port work - always commit these
+  WMA302  : added by the earlier WMA302 work; skip if your repo already has it
+  MOD     : replace the existing file with this copy
+  NEW     : drop the file in at this path
+
+not included: site/dist/** (build output - run `python3 site/build.py` in the repo)

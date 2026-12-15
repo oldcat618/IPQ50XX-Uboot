@@ -174,6 +174,63 @@ int get_eth_mac_address(uchar *enetaddr, uint no_of_macs)
 			printf("NX30 D temporary eth1addr=02:4e:58:30:00:02 (RAM only)\n");
 	}
 	return 0;
+#elif defined(CONFIG_ETHADDR_FROM_ASCII_PART)
+	/*
+	 * The OEM keeps the base MAC as plain text "xx:xx:xx:xx:xx:xx" in
+	 * ETHADDR_ASCII_PART, while ART holds calibration data only. The
+	 * generic ART path below would read 00:00:00:00:00:00 there and
+	 * fail is_valid_ethaddr().
+	 *
+	 * U-Boot never writes that partition; a missing or malformed string
+	 * only prints a hint and leaves ethaddr unset, which the caller
+	 * treats as "no MAC" rather than falling back to a random one.
+	 */
+	static const uchar generic_ethaddr[] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 };
+	static const uchar generic_eth1addr[] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x56 };
+	uchar base_mac[6];
+	uint i;
+	int j;
+
+	if (no_of_macs > 2)
+		return -EINVAL;
+
+	if (!eth_getenv_enetaddr("ethaddr", base_mac) ||
+	    !is_valid_ethaddr(base_mac) ||
+	    !memcmp(base_mac, generic_ethaddr, sizeof(generic_ethaddr)) ||
+	    !memcmp(base_mac, generic_eth1addr, sizeof(generic_eth1addr))) {
+		if (ethaddr_from_ascii_part(base_mac, 1) != 0) {
+			printf("%s: no MAC in %s offset 0x%x, and no valid ethaddr\n",
+			       CONFIG_ETHADDR_FROM_ASCII_LABEL,
+			       CONFIG_ETHADDR_ASCII_PART,
+			       CONFIG_ETHADDR_ASCII_OFFSET);
+			printf("%s: dump %s to find the MAC text\n",
+			       CONFIG_ETHADDR_FROM_ASCII_LABEL,
+			       CONFIG_ETHADDR_ASCII_PART);
+			return -EINVAL;
+		}
+		if (eth_setenv_enetaddr("ethaddr", base_mac))
+			return -EINVAL;
+	}
+
+	memcpy(enetaddr, base_mac, sizeof(base_mac));
+	for (i = 1; i < no_of_macs; i++) {
+		uchar *mac = enetaddr + i * 6;
+
+		if (eth_getenv_enetaddr_by_index("eth", i, mac) &&
+		    is_valid_ethaddr(mac) &&
+		    memcmp(mac, generic_ethaddr, sizeof(generic_ethaddr)) &&
+		    memcmp(mac, generic_eth1addr, sizeof(generic_eth1addr)))
+			continue;
+		memcpy(mac, base_mac, sizeof(base_mac));
+		for (j = 5; j >= 0; j--)
+			if (++mac[j])
+				break;
+		if (!is_valid_ethaddr(mac))
+			return -EINVAL;
+		if (eth_setenv_enetaddr("eth1addr", mac))
+			return -EINVAL;
+	}
+	return 0;
 #elif defined(CONFIG_TARGET_IPQ5018_H3C_HW_A) || defined(CONFIG_TARGET_IPQ5018_H3C_HW_C)
 	static const uchar generic_ethaddr[] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 };
 	static const uchar generic_eth1addr[] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x56 };
@@ -326,7 +383,7 @@ int get_eth_mac_address(uchar *enetaddr, uint no_of_macs)
 
 void set_ethmac_addr(void)
 {
-#if defined(CONFIG_TARGET_IPQ5018_H3C_HW_A) || defined(CONFIG_TARGET_IPQ5018_H3C_HW_C) || defined(CONFIG_TARGET_IPQ5018_H3C_HW_D)
+#if defined(CONFIG_TARGET_IPQ5018_H3C_HW_A) || defined(CONFIG_TARGET_IPQ5018_H3C_HW_C) || defined(CONFIG_TARGET_IPQ5018_H3C_HW_D) || defined(CONFIG_ETHADDR_FROM_ASCII_PART)
 	/* Keep the OEM RAM ethaddr unchanged; GMAC reads it directly. */
 	return;
 #else

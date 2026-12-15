@@ -216,6 +216,22 @@ config ETHADDR_ASCII_OFFSET
     depends on ETHADDR_ASCII
     default 0x0
 
+config ETHADDR_FROM_ASCII_PART
+    bool "Take the base MAC from the text in ETHADDR_ASCII_PART, not from ART"
+    depends on ETHADDR_ASCII
+    default n
+    help
+	  Some boards keep calibration data in ART and the base MAC as plain
+	  text in a different partition. With this enabled the base MAC is
+	  read from ETHADDR_ASCII_PART at ETHADDR_ASCII_OFFSET, kept in the
+	  "ethaddr" environment variable, and the secondary MAC is derived
+	  from it.
+
+config ETHADDR_FROM_ASCII_LABEL
+    string "Board name used in the MAC messages"
+    depends on ETHADDR_FROM_ASCII_PART
+    default "board"
+
 config FAILSAFE_LAN_FIRST
     bool
     default y if H3C_IPQ5018_COMMON || TARGET_IPQ5018_HW3000B1 || \
@@ -264,6 +280,59 @@ config H3C_DEFAULT_WEB
     help
       Keep power-on at the common web UI while preserving the selected
       default system for explicit boot. Does not save environment variables.
+
+config WMA302_ENV_NOWHERE
+    bool "Keep the environment in RAM only (no flash partition)"
+    help
+      WMA302 的分区表里没有 0:APPSBLENV，而 board_init.c 是按这个名字去
+      SMEM 分区表里查的：
+
+          ret = smem_getpart("0:APPSBLENV", ...);
+          if (ret < 0) { printf("cdp: get environment part failed\n"); return ret; }
+
+      查不到就返回 -2(ENOENT)，initcall 失败，U-Boot 打印
+      "### ERROR ### Please RESET the board ###" 后复位。
+
+      打开本选项后 CONFIG_ENV_IS_NOWHERE 生效，board_init.c 里那段整块被
+      跳过，环境变量只存在 RAM 里：能正常启动，但 saveenv 无效。
+      等确认了 TP-Link 把环境存在哪个分区，再改成带偏移的 NAND env。
+
+config WMA302_RAM_RESCUE
+    bool "Link the WMA302 image at 0x49900000 for RAM testing"
+    help
+      WMA302 的正式镜像是 ELF、链在 0x4A920000，写进 0:APPSBL 使用。
+
+      本选项把它改链到 0x49900000（原厂 normal_boot 的链接地址），配合
+      bootm 可以在不写 flash 的前提下试跑：0x49900000 与正在运行的
+      0x4A920000 不重叠，出错只需复位。
+      产出的 ELF 不能刷进槽（槽要的是 0x4A920000 那版）。
+
+config WTA301_ENV_NOWHERE
+    bool "Keep the environment in RAM only (no flash partition)"
+    help
+      WTA301 走的是 TP-Link 的分区表（factory_boot / factory_info /
+      normal_boot ...），里面没有 0:APPSBLENV，而 board_init.c 是按这个
+      名字去 SMEM 分区表里查的：
+
+          ret = smem_getpart("0:APPSBLENV", ...);
+          if (ret < 0) { printf("cdp: get environment part failed\n"); return ret; }
+
+      查不到就返回 -2(ENOENT)，initcall 失败，U-Boot 打印
+      "### ERROR ### Please RESET the board ###" 后复位。
+
+      打开本选项后 CONFIG_ENV_IS_NOWHERE 生效，board_init.c 里那段整块被
+      跳过，环境变量只存在 RAM 里：能正常启动，但 saveenv 无效。
+      等确认了 TP-Link 把环境存在哪个分区，再改成带偏移的 NAND env。
+
+config WTA301_RAM_RESCUE
+    bool "Link the WTA301 image at 0x49900000 for RAM testing"
+    depends on TARGET_IPQ5018_TPLINK_WTA301
+    help
+      WTA301 的正式镜像是 ELF、链在 0x4A920000，写进 0:APPSBL 使用。
+
+      本选项把它改链到 0x49900000，配合 bootm/uImage 可以在不写 flash 的
+      前提下试跑：0x49900000 与正在运行的 0x4A920000 不重叠，出错只需
+      复位。产出的 ELF 不能刷进槽（槽要的是 0x4A920000 那版）。
 
 config H3C_RAM_RESCUE
     bool "RAM-run rescue image loaded by an installed U-Boot"
@@ -347,6 +416,43 @@ config H3C_NAND_ECC_COMPAT
       persistent windows and NAND Linux handoff. This does not certify an
       APPSBL/front-stage format or enable NOR operations.
 
+config TARGET_IPQ5018_TPLINK_WMA302
+    bool "TP-Link WMA302 board support"
+    default n
+    select BOARD_UNTESTED
+    help
+      TP-Link WMA302 (IPQ5018 + RTL8367S, SGMII 1000/full on GMAC1).
+      Ethernet bring-up only: H3C recovery / slot services are NOT enabled,
+      because WMA302 uses the TP-Link partition layout
+      (normal_boot 0x700000 / normal_boot_bak 0x4700000), not H3C's.
+
+      The flash image goes into 0:APPSBL (0x2A0000, 512 KiB) as a plain
+      ELF32 with entry 0x4A920000, padded with 0x00 - the stock format of
+      that slot. It is not an MBN. Only the RAM trial (CONFIG_WMA302_RAM_RESCUE,
+      linked at 0x49900000) has been run on hardware so far, so the image
+      carries the -untested marker like every other unverified board.
+
+config TARGET_IPQ5018_TPLINK_WTA301
+    bool "TP-Link WTA301 board support"
+    default n
+    select BOARD_UNTESTED
+    help
+      TP-Link WTA301 v1.1 (China Telecom AX3000, IPQ5018 + RTL8367S).
+      Ethernet bring-up only: H3C recovery / slot services are NOT enabled,
+      because WTA301 uses the TP-Link partition layout (normal_boot 0x4700000 /
+      normal_boot_bak 0x700000, boot flag 0x4000000), not H3C's.
+
+      The switch is left exactly as the stock level-1 U-Boot left it (it
+      resets it and forces the CPU-port link itself), so this stage only
+      brings up the IPQ side of that link as a fixed one - see
+      fixed_link_speed in the board DTS.
+
+      The flash image goes into 0:APPSBL as a plain ELF32 with entry
+      0x4A920000, padded with 0x00 - the stock format of that slot. It is
+      not an MBN. Only the RAM trial (CONFIG_WTA301_RAM_RESCUE, linked at
+      0x49900000) can be run without writing flash, so the image carries the
+      -untested marker like every other unverified board.
+
 config H3C_BOARD
     bool
     default y if TARGET_IPQ5018_H3C_RT3000_B || TARGET_IPQ5018_H3C_HW_A || TARGET_IPQ5018_H3C_HW_C || TARGET_IPQ5018_H3C_HW_D
@@ -362,19 +468,19 @@ config H3C_IPQ5018_COMMON
 
 config H3C_RTL8367S_SGMII
     bool
-    default y if TARGET_IPQ5018_H3C_HW_C
+    default y if TARGET_IPQ5018_H3C_HW_C || TARGET_IPQ5018_TPLINK_WMA302
     help
       RTL8367S switch on GMAC1 over SGMII/SGMII+.
 
 config H3C_GMAC_TX_FLUSH_BEFORE_OWN
     bool
-    default y if TARGET_IPQ5018_H3C_HW_C
+    default y if TARGET_IPQ5018_H3C_HW_C || TARGET_IPQ5018_TPLINK_WMA302 || TARGET_IPQ5018_TPLINK_WTA301
     help
       Flush the TX buffer before handing the descriptor to the DMA engine.
 
 config H3C_GMAC_NETDIAG
     bool
-    default y if TARGET_IPQ5018_H3C_HW_C
+    default y if TARGET_IPQ5018_H3C_HW_C || TARGET_IPQ5018_TPLINK_WMA302 || TARGET_IPQ5018_TPLINK_WTA301
     help
       GMAC register dump controlled by the hwc_netdiag environment variable.
 
@@ -386,7 +492,7 @@ config H3C_ETH_ART_MAC_REQUIRED
 
 config H3C_MDIO_C22_1502F
     bool
-    default y if TARGET_IPQ5018_H3C_HW_A || TARGET_IPQ5018_H3C_HW_C
+    default y if TARGET_IPQ5018_H3C_HW_A || TARGET_IPQ5018_H3C_HW_C || TARGET_IPQ5018_TPLINK_WMA302
     help
       Program MDIO CTRL0 with 0x1502f for clause-22 access.
 
@@ -534,8 +640,13 @@ config SLOT_BACKEND_XIAOMI
 
 config ENV_SIZE_64K
     bool
-    default y if SLOT_BACKEND_XIAOMI
+    default y if SLOT_BACKEND_XIAOMI || TARGET_IPQ5018_TPLINK_WMA302 || TARGET_IPQ5018_TPLINK_WTA301
     help
+      WMA302 / WTA301: the TP-Link partition table has no environment
+      partition at all, so the environment lives in RAM only
+      (CONFIG_WMA302_ENV_NOWHERE / CONFIG_WTA301_ENV_NOWHERE) and saveenv
+      does nothing. The 64 KiB size then only bounds the RAM copy of the
+      environment.
       Stock Xiaomi firmware keeps a single 64 KiB environment (CRC32 then
       data) that Linux edits with nvram. Reading it as 256 KiB gives a bad
       CRC, and saving 256 KiB would break it for Linux.

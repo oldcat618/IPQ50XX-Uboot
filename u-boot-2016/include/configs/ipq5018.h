@@ -99,9 +99,39 @@
 #define GPIO_IN_OUT_ADDR(x)			(TLMM_BASE + 0x4 + (x)*0x1000)
 
 #define CONFIG_SYS_SDRAM_BASE			0x40000000
-#if defined(CONFIG_H3C_RAM_RESCUE) || defined(CONFIG_RAM_TRIAL_BUILD)
-#define CONFIG_SYS_TEXT_BASE			0x49A20000
+#if defined(CONFIG_H3C_RAM_RESCUE) || defined(CONFIG_RAM_TRIAL_BUILD) || defined(CONFIG_WMA302_RAM_RESCUE) || defined(CONFIG_WTA301_RAM_RESCUE)
+/*
+ * RAM 试跑版基址 = 原厂 normal_boot 的链接地址（0x49900000）。
+ *
+ * 依据：mtd2 slot-low-boot 解压后 372268 B，扫出 7972 个 0x4990xxxx
+ * 绝对字面量、0x4A92xxxx 一个都没有（2026-12-14 分区 dump 实测）。
+ * 也就是说这块内存原厂实打实装过 U-Boot、跑过 U-Boot —— 用它最保险。
+ * 早先用自选的 0x49A20000，虽然 md 读写都正常，但原厂从没用过这个地址，
+ * 排查时多了一层不确定性。
+ *
+ * 内存布局（与 normal_boot 完全一致）：
+ *   0x49900000 + 镜像（≤0x80000）
+ *   0x4910F000 - 0x49900000  malloc/栈（8MB，INIT_SP_ADDR 从这里往下）
+ *   0x4A10F000 - 0x4A920000  原厂 APPSBL 的 malloc（不动它）
+ */
+#define CONFIG_SYS_TEXT_BASE			0x49900000
 #else
+/*
+ * TP-Link WMA302 有**两级** U-Boot，链接基址不同，别混用：
+ *
+ *   0:APPSBL  @ 0x2A0000  512 KiB   ELF,  入口 0x4A920000   ← 当前目标
+ *   normal_boot @ 0x700000 256 KiB  LZMA, 链 0x49900000
+ *
+ * 依据（都是原机 dump 实测，不是推断）：
+ *   - APPSBL 是标准 ELF32，e_entry = 0x4A920000，
+ *     单个 LOAD 段 vaddr=0x4A920000 filesz=0x76298；
+ *   - normal_boot 解压后 372268 B，扫出 7972 个 0x4990xxxx 绝对字面量，
+ *     0x4A92xxxx 一个都没有。
+ *
+ * 下面的 0x4A920000 正好就是 0:APPSBL 那一级的链接基址（仓库默认值），
+ * 所以 WMA302 不需要单独分支；RAM 试跑版由上面的 CONFIG_WMA302_RAM_RESCUE
+ * 切到 0x49900000。
+ */
 #define CONFIG_SYS_TEXT_BASE			0x4A920000
 #endif
 #define CONFIG_SYS_SDRAM_SIZE			0x10000000
@@ -171,7 +201,15 @@ extern loff_t board_env_size;
 #ifndef CONFIG_CMD_NAND
 #define CONFIG_CMD_NAND
 #endif
+#if defined(CONFIG_WMA302_ENV_NOWHERE) || defined(CONFIG_WTA301_ENV_NOWHERE)
+/*
+ * WMA302 / WTA301: 分区表里没有 0:APPSBLENV，board_init.c 的 smem_getpart
+ * 必然失败（cdp: get environment part failed -> -2 -> 复位）。改用纯 RAM 环境。
+ */
+#define CONFIG_ENV_IS_NOWHERE			1
+#else
 #define CONFIG_ENV_IS_IN_NAND			1
+#endif
 #ifdef CONFIG_SLOT_BACKEND_XIAOMI
 /* Web firmware install of UBI images into a Xiaomi slot. */
 #define CONFIG_CMD_NAND_TRIMFFS

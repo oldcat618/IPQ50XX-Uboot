@@ -1,0 +1,279 @@
+/*
+ * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * ---------------------------------------------------------------------------
+ * TP-Link WTA301 v1.1 (China Telecom AX3000) - IPQ5018 + RTL8367S
+ *
+ * Every board value here comes from the live unit, not from a template:
+ *   1. stock printenv            -> machine id 0x08040000 (the level-1
+ *                                   factory_boot passes what it read from
+ *                                   SMEM; the stock mtd4 DTB table has an
+ *                                   entry with exactly that key)
+ *   2. stock FIT configuration   -> config@mp03.3-m1
+ *   3. live /proc/device-tree    -> keys gpio20/17, mdio gpio36/37,
+ *                                   uart0 = blsp0_uart1 on gpio28/29,
+ *                                   console 115200n8
+ *   4. live kernel DT partitions -> normal_boot 0x4700000 (0x40000),
+ *                                   normal_boot_bak 0x700000 (0x40000),
+ *                                   factory_info 0x400000 (0x20000),
+ *                                   art 0x480000 (0x20000),
+ *                                   boot flag 0x4000000
+ *
+ * The 0:APPSBL slot this image replaces is a plain ELF32 (entry 0x4A920000)
+ * once stripped and padded to 512 KiB, exactly like the WMA302 build.
+ *
+ * Ethernet.  The four/five front jacks are the Realtek switch's own PHYs and
+ * the CPU port is a fixed link to gmac1 (0x39D00000).  The stock level-1
+ * U-Boot (mtd0) already brings the switch out of reset and forces the CPU
+ * port - it prints "Set RTL8367 SGMII 2.5Gbps" on this board - so this
+ * stage must NOT reset or re-initialise it (no rtl8367s_switch_enable).
+ * What is left to do here is the IPQ side of that fixed link:
+ *
+ *   fixed_link_speed = <2500>  the level-1 forces 2.5G on the switch side;
+ *                              the IPQ UniPHY has to match, or the link
+ *                              never comes up.  Everything else in this
+ *                              file follows the numbers that were measured
+ *                              on the unit.
+ *
+ * If a future test shows the link is actually trained at 1G (the kernel
+ * device tree of this board uses sgmii/1000 on the same CPU port), change
+ * the one line to fixed_link_speed = <1000>; the driver honours both.
+ * The older WTA301 build instead polled the switch's own PHY registers
+ * (s17c_switch_enable + switch_port_count + switch_phy_address); that path
+ * still exists in the driver but needs fixed_link_speed removed to be used.
+ * ---------------------------------------------------------------------------
+ */
+
+/dts-v1/;
+#include "ipq5018-soc.dtsi"
+/ {
+	host_name = "TP-Link WTA301";
+	model = "ipq5018-tplink-wta301";
+	compatible = "tplink,wta301", "qca,ipq5018";
+	/* stock printenv: machine id 8040000 */
+	machid = <0x08040000>;
+	config_name = "config@mp03.3-m1", "config-mp03.3-m1";
+
+	ddr_size = <256>; /* SMEM RAM table is authoritative, this is a fallback */
+
+	bootdelay = <3>;
+
+	aliases {
+		console = "/serial@78AF000";
+		nand = "/nand-controller@79B0000";
+	};
+
+	/*
+	 * /keys - the physical way into the web recovery page
+	 * (do_httpd_check() -> is_any_button_pressed_*).
+	 *
+	 * Measured on the board (TLMM IN_OUT readback, not a guess):
+	 *   GPIO20 = 1 while released, GPIO17 = 1 while released,
+	 *   both active low.  The kernel DT of the same unit says
+	 *   key-reset = tlmm 20 KEY_RESTART, key-wps = tlmm 17 KEY_WPS_BUTTON.
+	 */
+	keys {
+		compatible = "gpio-keys";
+
+		reset {
+			gpio = <20>;
+			func = <0>;
+			drvstr = <GPIO_8MA>;
+			pull = <GPIO_PULL_UP>;
+			oe = <GPIO_OE_DISABLE>;
+			active_level = <GPIO_ACTIVE_LOW>;
+		};
+
+		wps {
+			gpio = <17>;
+			func = <0>;
+			drvstr = <GPIO_8MA>;
+			pull = <GPIO_PULL_UP>;
+			oe = <GPIO_OE_DISABLE>;
+			active_level = <GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_red {
+			label = "power_led";
+			gpio = <30>;
+			func = <0>;
+			out = <GPIO_OUT_HIGH>;
+			drvstr = <GPIO_8MA>;
+			pull = <GPIO_PULL_DOWN>;
+			oe = <GPIO_OE_ENABLE>;
+			active_level = <GPIO_ACTIVE_HIGH>;
+		};
+
+		led_green {
+			label = "blink_led", "system_led";
+			gpio = <46>;
+			func = <0>;
+			out = <GPIO_OUT_LOW>;
+			drvstr = <GPIO_8MA>;
+			pull = <GPIO_PULL_DOWN>;
+			oe = <GPIO_OE_ENABLE>;
+			active_level = <GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	/* live unit: console is blsp0_uart1 on gpio28 (rx) / gpio29 (tx) */
+	console: serial@78AF000 {
+		status = "ok";
+		serial_gpio {
+			blsp0_uart_rx {
+				gpio = <28>;
+				func = <3>;
+				pull = <GPIO_NO_PULL>;
+				drvstr = <GPIO_8MA>;
+				od_en = <GPIO_OD_DISABLE>;
+			};
+			blsp0_uart_tx {
+				gpio = <29>;
+				func = <3>;
+				pull = <GPIO_NO_PULL>;
+				drvstr = <GPIO_8MA>;
+				od_en = <GPIO_OD_DISABLE>;
+			};
+		};
+	};
+
+	nand: nand-controller@79B0000 {
+		status = "okay";
+		nand_gpio {
+			qspi_dat3 {
+				gpio = <4>;
+				func = <2>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+			qspi_dat2 {
+				gpio = <5>;
+				func = <2>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+			qspi_dat1 {
+				gpio = <6>;
+				func = <2>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+			qspi_dat0 {
+				gpio = <7>;
+				func = <2>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+			qspi_cs_n {
+				gpio = <8>;
+				func = <2>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+			qspi_clk {
+				gpio = <9>;
+				func = <2>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+		};
+	};
+
+	/* no PCIe on this SKU: the 5 GHz radio is a WCSS user PD */
+	pci0: pci@80000000 {
+		status = "disabled";
+	};
+
+	pci1: pci@a0000000 {
+		status = "ok";
+		perst_gpio = <15>;
+		mode = "fixed";
+		pci_gpio {
+			pci_rst {
+				gpio = <15>;
+				func = <0>;
+				pull = <GPIO_NO_PULL>;
+				oe = <GPIO_OD_ENABLE>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+		};
+	};
+
+	/*
+	 * usb0 carries usb_pwr_gpio = 26.  On this board GPIO26 is the switch
+	 * reset line as well, and dropping this node broke Ethernet in the
+	 * earlier WTA301 work, so it stays.  USB itself is off in the defconfig;
+	 * only the GPIO state matters.
+	 */
+	usb0: xhci@8a00000 {
+		usb_pwr_gpio = <26>;
+		usb_gpio {
+			pwr_gpio {
+				gpio = <26>;
+				func = <0>;
+				pull = <GPIO_PULL_UP>;
+				oe = <GPIO_OE_ENABLE>;
+				od_en = <GPIO_OD_DISABLE>;
+				drvstr = <GPIO_8MA>;
+			};
+		};
+	};
+
+	gmac_cfg {
+		ext_mdio_gpio = <36 37>;
+
+		/* internal GE PHY (addr 7) on gmac0; not routed to a jack */
+		gmac1_cfg {
+			unit = <0>;
+			base = <0x39C00000>;
+			phy_address = <7>;
+		};
+
+		/*
+		 * gmac1 (eth1) is the on-board switch trunk.
+		 *
+		 * fixed_link_speed tells the driver: no MDIO PHY to poll, the link
+		 * is always up and trained at that rate.  The IPQ UniPHY is then
+		 * put in the matching mode (SGMII+ for 2500, SGMII for 1000) and
+		 * the MAC runs at that fixed speed.
+		 *
+		 * rtl8367s_switch_enable stays 0 on purpose: the stock level-1
+		 * U-Boot already reset and configured the RTL8367S, and its reset
+		 * line is GPIO26, which is not the GPIO39 that
+		 * board_eth_init() hard-requires for that path.
+		 */
+		gmac2_cfg {
+			unit = <1>;
+			base = <0x39D00000>;
+			fixed_link_speed = <2500>;
+			mac_pwr = <0xaa545>;
+			/* stock DTB: ethernet-switch@1d, reg 0x1d = 29 */
+			phy_address = <29>;
+			/*
+			 * switch_gpio is read on its own, not through
+			 * s17c_switch_enable: it runs ppe_uniphy_refclk_set() and
+			 * set_forceMode() plus the reset pulse, i.e. it supplies the
+			 * switch reference clock.  The stock DTB has no such
+			 * property, but the stock level-1 U-Boot never leaves the
+			 * clock to this stage either; unless a ping test says
+			 * otherwise, keep it.
+			 */
+			switch_gpio = <39>;
+			/*
+			 * The real RTL8367S reset line on this board is GPIO26, and
+			 * board_eth_init() hard-rejects anything but 39 for
+			 * rtl8367s_switch_enable, so that path is left off: the
+			 * level-1 U-Boot already reset the switch.
+			 */
+		};
+	};
+};
