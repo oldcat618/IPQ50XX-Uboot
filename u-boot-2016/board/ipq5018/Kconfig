@@ -324,6 +324,31 @@ config WTA301_ENV_NOWHERE
       跳过，环境变量只存在 RAM 里：能正常启动，但 saveenv 无效。
       等确认了 TP-Link 把环境存在哪个分区，再改成带偏移的 NAND env。
 
+config WTA301_ENV_IN_TRAINING_TAIL
+    bool "Store the WTA301 environment in the first 256 KiB of 0:TRAINING"
+    depends on TARGET_IPQ5018_TPLINK_WTA301
+    help
+      这块板的 SMEM 分区表里没有 0:APPSBLENV（原机 smeminfo 实测），
+      board_init.c 按这个名字查必然失败。
+
+      0:TRAINING（0x4A0000，512 KiB）的实测内容：
+
+          0x4A0000 ~ 0x500000   全 0xFF，没有任何数据
+          0x500000 ~ 0x520000   开头是 "UBI#" 卷头（EC header，
+                                vid_hdr_offset 0x800 / data_offset 0x1000），
+                                是 TP-Link 的 config 分区，不能碰
+
+      打开本选项后，smem_getpart 失败时 board_init.c 改用 0x4A0000 起
+      256 KiB（两块 128 KiB 擦除块）当环境区，env 自身只占 64 KiB，
+      saveenv 从此生效。
+
+      之所以是 256 KiB 而不是 64 KiB：board_init.c 里有
+      BUG_ON(board_env_size < CONFIG_ENV_SIZE_MAX)，而上限是 256 KiB，
+      给 64 KiB 会直接 BUG。
+
+      注意：这段落在 0:TRAINING 里，原厂固件升级若重写 TRAINING 的
+      UBI 部分不会碰到它，但布局一旦变化需要重新核对。
+
 config WTA301_RAM_RESCUE
     bool "Link the WTA301 image at 0x49900000 for RAM testing"
     depends on TARGET_IPQ5018_TPLINK_WTA301

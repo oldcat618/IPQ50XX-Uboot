@@ -274,12 +274,24 @@ int board_init(void)
 	if ((sfi->flash_type != SMEM_BOOT_MMC_FLASH) && (sfi->flash_type != SMEM_BOOT_NO_FLASH))  {
 		ret = smem_getpart("0:APPSBLENV", &start_blocks, &size_blocks);
 		if (ret < 0) {
+#ifdef CONFIG_WTA301_ENV_IN_TRAINING_TAIL
+			/*
+			 * WTA301 的分区表里没有 0:APPSBLENV（原机 smeminfo 实测）。
+			 * 0:TRAINING 前 384 KiB 是空的，尾部 0x500000 起是 TP-Link
+			 * 的 UBI config 卷，不能碰。拿前 256 KiB（两块）当环境区，
+			 * env 自身 64 KiB。必须 >= CONFIG_ENV_SIZE_MAX，见下面的
+			 * BUG_ON。
+			 */
+			board_env_offset = CONFIG_WTA301_ENV_OFFSET;
+			board_env_size = CONFIG_WTA301_ENV_SIZE;
+#else
 			printf("cdp: get environment part failed\n");
 			return ret;
+#endif
+		} else {
+			board_env_offset = ((loff_t) sfi->flash_block_size) * start_blocks;
+			board_env_size = ((loff_t) sfi->flash_block_size) * size_blocks;
 		}
-
-		board_env_offset = ((loff_t) sfi->flash_block_size) * start_blocks;
-		board_env_size = ((loff_t) sfi->flash_block_size) * size_blocks;
 	}
 
 	switch (sfi->flash_type) {

@@ -174,6 +174,16 @@ extern loff_t board_env_size;
 
 #define CONFIG_IPQ5018_ENV			1
 #define CONFIG_ENV_OFFSET			board_env_offset
+#ifdef CONFIG_WTA301_ENV_IN_TRAINING_TAIL
+/*
+ * WTA301 没有 0:APPSBLENV，环境区落在 0:TRAINING 前 256 KiB：
+ * 0x4A0000~0x500000 实测全 0xFF；0x500000 起是 TP-Link 的 UBI config 卷，
+ * 所以只能取这里的两块，不能越界。
+ * 大小必须 >= CONFIG_ENV_SIZE_MAX，board_init.c 里有 BUG_ON。
+ */
+#define CONFIG_WTA301_ENV_OFFSET		0x4A0000
+#define CONFIG_WTA301_ENV_SIZE			(256 << 10)
+#endif
 #ifdef CONFIG_ENV_SIZE_64K
 #define CONFIG_ENV_SIZE				(64 << 10)
 #else

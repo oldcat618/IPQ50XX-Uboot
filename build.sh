@@ -882,12 +882,12 @@ compile_device() {
             ;;
         tplink_wta301|tplink_wta301_ram)
             tplink_target=CONFIG_TARGET_IPQ5018_TPLINK_WTA301
-            tplink_env=CONFIG_WTA301_ENV_NOWHERE
+            tplink_env=CONFIG_WTA301_ENV_IN_TRAINING_TAIL
             ;;
     esac
     local key val
     for key in CONFIG_TARGET_IPQ5018_TPLINK_WMA302 CONFIG_WMA302_ENV_NOWHERE \
-               CONFIG_TARGET_IPQ5018_TPLINK_WTA301 CONFIG_WTA301_ENV_NOWHERE \
+               CONFIG_TARGET_IPQ5018_TPLINK_WTA301 CONFIG_WTA301_ENV_IN_TRAINING_TAIL \
                CONFIG_MMC_FLASH CONFIG_ENV_IS_NOWHERE CONFIG_ENV_IS_IN_NAND \
                CONFIG_ENV_IS_IN_MMC CONFIG_MMC; do
         val="(未定义)"

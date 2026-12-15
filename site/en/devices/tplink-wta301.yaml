@@ -20,7 +20,9 @@ hardware:
 - label: LEDs
   value: 'power 30, status 46 (stock U-Boot side); the kernel side measured 19/10/11/13/38 - the two sets need checking on hardware'
 - label: Boot slot
-  value: '`0:APPSBL` at `0x2A0000`, 512 KiB, a plain ELF32 (not an MBN)'
+  value: '`0:APPSBL` at `0x2A0000` and `0:APPSBL_1` at `0x320000`, 512 KiB each, a plain ELF32 (not an MBN)'
+- label: Environment
+  value: 'No `0:APPSBLENV` in the partition table; the environment lives in the first 256 KiB of `0:TRAINING` (`0x4A0000`, verified empty), so `saveenv` works'
 tested:
 - 'Offline checks: the device tree was compared with the stock printenv, the kernel device tree and the partition table (machine id, FIT configuration name, console, MDIO, buttons, LEDs, boot slot position and size)'
 - 'Offline checks: the slot image packer (ELF rewrite, entry and segment boundary checks, standalone uImage) has host unit tests, shared with the WMA302'
@@ -28,16 +30,16 @@ not_tested:
 - 'The RAM trial - this build has not been run on any WTA301 yet'
 - 'The Ethernet fixed-link rate: the stock level-1 U-Boot prints 2.5G, while the kernel device tree of the same board uses SGMII 1000; both need confirming on hardware'
 - 'Cold boot after the image was written to `0:APPSBL`'
-- 'The real offset of the MAC inside `0:factory_info`; offset 0 is assumed for now'
+- 'MAC: no plain-text MAC is reachable at this stage (`0:ART` starts empty; the TP-Link factory_info sits at `0:ART` offset `0x60000` and is encrypted), so ethaddr stays at the U-Boot default'
 - Buttons and LEDs
 warnings:
-- 'Nobody has run this board yet. The `0:APPSBL` copy on this router is a **single** one: a bad write leaves the router without even a stock U-Boot, and only a programmer can recover it. Run the RAM trial below first, and back the slot up as the steps say.'
+- 'Nobody has run this board yet. Back `0:APPSBL` (512 KiB) up as the steps say first. The router also carries a second slot, `0:APPSBL_1` (`0x320000`), whose contents have not been checked yet - so assume a bad write needs a programmer.'
 - 'The file that goes into `0:APPSBL` is a **plain ELF32**, not an MBN. Do not mix it with the `.mbn` of other models, and do not write an MBN into this slot.'
-- 'The factory has two U-Boot levels: `0:APPSBL` (`0x2A0000`) and `normal_boot` (`0x4700000`). Before writing, run `version` in the stock command line to see which level is running now; writing to the wrong place can overwrite the one that is running.'
+- 'The SMEM partition table has two U-Boot slots, `0:APPSBL` (`0x2A0000`) and `0:APPSBL_1` (`0x320000`); the `normal_boot` mentioned in the kernel device tree actually sits inside the `rootfs_1` range. Run `version` in the stock command line before writing, and do not write the wrong slot.'
 - 'The Ethernet part only covers the IPQ side of the fixed link. The switch is left exactly as the stock level-1 U-Boot left it; this U-Boot never resets or re-initialises it.'
-- 'On this router this U-Boot only does one thing: it gets U-Boot itself running. The web rescue page, the TP-Link dual-system slot switching and saving the environment are not enabled - the partition table has no `0:APPSBLENV`, so the environment lives in RAM only and `saveenv` does nothing.'
+- 'On this router this U-Boot only does one thing: it gets U-Boot itself running. The web rescue page and the TP-Link slot switching are not enabled. The environment has no `0:APPSBLENV` to live in, so it is kept in the first 256 KiB of `0:TRAINING` (`0x4A0000`) and `saveenv` works; from `0x500000` on that partition holds the TP-Link UBI config volume, which the code never touches.'
 slots:
-  note: 'This U-Boot goes into `0:APPSBL` (`0x2A0000`, 512 KiB), which is the first level of the factory two-stage boot chain. The factory `normal_boot` / `normal_boot_bak` slots and the `boot_flag` (`0x4000000`) selection are not implemented by this U-Boot, and are not planned.'
+  note: 'This U-Boot goes into `0:APPSBL` (`0x2A0000`, 512 KiB). The factory keeps `0:APPSBL_1` for itself and this build never writes it; the TP-Link `boot_flag` slot selection is not implemented by this U-Boot, and is not planned.'
 install:
   flow: nand-slot
 ttl:

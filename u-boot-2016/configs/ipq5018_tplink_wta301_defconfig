@@ -27,15 +27,14 @@ CONFIG_MAC_PART_NAME="0:APPSBLENV"
 CONFIG_MAC_LABEL="ethaddr"
 CONFIG_MAC_COUNT=1
 #
-# WTA301: the base MAC is plain text inside 0:factory_info (0x400000).
-# Offset 0 is a guess; if the board prints "no MAC in 0:factory_info",
-# dump the partition and set the real offset here.
+# WTA301: 这块板在 U-Boot 阶段拿不到明文 MAC，所以不配 ASCII 读取：
+#   - 0:ART 开头是 0xFF
+#   - TP-Link 的 factory_info 在 0:ART 偏移 0x60000（物理 0x400000），
+#     开头是 "M1CT" magic，后面是加密 TLV，没有明文 MAC
+#   - 真正的 MAC 在 0x500000 的 UBI config 卷里，属于内核阶段的事
+# ethaddr.c 因此走默认 ART 分支，读不到就保持 U-Boot 默认 MAC；
+# 不影响启动，也不会每次打一串误导提示。
 #
-CONFIG_ETHADDR_ASCII=y
-CONFIG_ETHADDR_ASCII_PART="0:factory_info"
-CONFIG_ETHADDR_ASCII_OFFSET=0x0
-CONFIG_ETHADDR_FROM_ASCII_PART=y
-CONFIG_ETHADDR_FROM_ASCII_LABEL="WTA301"
 
 #
 # Tiny support
@@ -362,4 +361,4 @@ CONFIG_HAS_THUMB2=y
 #
 # 分区表里没有 0:APPSBLENV，环境变量只放 RAM
 #
-CONFIG_WTA301_ENV_NOWHERE=y
+CONFIG_WTA301_ENV_IN_TRAINING_TAIL=y

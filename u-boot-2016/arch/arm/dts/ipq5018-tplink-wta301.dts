@@ -17,14 +17,28 @@
  *   3. live /proc/device-tree    -> keys gpio20/17, mdio gpio36/37,
  *                                   uart0 = blsp0_uart1 on gpio28/29,
  *                                   console 115200n8
- *   4. live kernel DT partitions -> normal_boot 0x4700000 (0x40000),
- *                                   normal_boot_bak 0x700000 (0x40000),
- *                                   factory_info 0x400000 (0x20000),
- *                                   art 0x480000 (0x20000),
- *                                   boot flag 0x4000000
+ *   4. stock smeminfo (measured) -> 0:SBL1    0x000000  0x40000
+ *                                   0:MIBIB   0x040000  0x40000   (left alone)
+ *                                   0:APPSBL  0x2a0000  0x80000   <- this slot
+ *                                   0:APPSBL_1 0x320000 0x80000   (factory keeps it)
+ *                                   0:ART     0x3a0000  0x100000
+ *                                   0:TRAINING 0x4a0000 0x80000
+ *                                   rootfs    0x520000  0x3a00000
+ *                                   rootfs_1  0x3f20000 0x3a00000
+ *                                   and no 0:APPSBLENV at all.  The names the
+ *                                   kernel device tree uses (factory_info at
+ *                                   0x400000, normal_boot at 0x4700000) are
+ *                                   TP-Link labels that physically land inside
+ *                                   0:ART's 0x60000 offset and rootfs_1.
  *
  * The 0:APPSBL slot this image replaces is a plain ELF32 (entry 0x4A920000)
  * once stripped and padded to 512 KiB, exactly like the WMA302 build.
+ *
+ * Environment: with no 0:APPSBLENV, CONFIG_WTA301_ENV_IN_TRAINING_TAIL puts it
+ * in the first 256 KiB of 0:TRAINING (0x4a0000..0x4e0000, measured all 0xFF).
+ * From 0x500000 on that partition carries a UBI volume ("UBI#" EC header =
+ * TP-Link's config), so the environment region deliberately stops a whole
+ * eraseblock short of it.
  *
  * Ethernet.  The four/five front jacks are the Realtek switch's own PHYs and
  * the CPU port is a fixed link to gmac1 (0x39D00000).  The stock level-1
