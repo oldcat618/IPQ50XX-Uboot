@@ -64,8 +64,8 @@ CONFIG_CMD_RUN=y
 CONFIG_CMD_EXPORTENV=y
 CONFIG_CMD_IMPORTENV=y
 CONFIG_CMD_EDITENV=y
-# NOWHERE 环境没有 saveenv 后端，开着只会调空指针；也避免误写 NAND
-# CONFIG_CMD_SAVEENV is not set
+# 环境区在 0:TRAINING 前 256 KiB，有 saveenv 后端，菜单里的 saveenv 可用
+CONFIG_CMD_SAVEENV=y
 CONFIG_CMD_ENV_EXISTS=y
 
 #

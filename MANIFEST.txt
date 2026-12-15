@@ -27,8 +27,8 @@ MOD    WTA301 67881652eff8         57039  u-boot-2016/board/qca/arm/ipq5018/ipq5
 MOD    WTA301 27496fbd3b27         21598  u-boot-2016/board/qca/arm/ipq5018/ipq5018.h
 NEW    WMA302 dafe5beca13c          6050  u-boot-2016/configs/ipq5018_tplink_wma302_defconfig
 NEW    WMA302 2ee7c65068e4          6194  u-boot-2016/configs/ipq5018_tplink_wma302_ram_defconfig
-NEW    WTA301 f1a5033e5925          6181  u-boot-2016/configs/ipq5018_tplink_wta301_defconfig
-NEW    WTA301 e7c7a6f42542          6325  u-boot-2016/configs/ipq5018_tplink_wta301_ram_defconfig
+NEW    WTA301 e112747685ed          6171  u-boot-2016/configs/ipq5018_tplink_wta301_defconfig
+NEW    WTA301 f96977b7a75d          6338  u-boot-2016/configs/ipq5018_tplink_wta301_ram_defconfig
 MOD    WMA302 1df696beaada          5255  u-boot-2016/drivers/net/Makefile
 MOD    WTA301 e0545764dcd2         30698  u-boot-2016/drivers/net/ipq5018/ipq5018_gmac.c
 MOD    WTA301 808f73a98352         15268  u-boot-2016/failsafe/modules/sysinfo.c
