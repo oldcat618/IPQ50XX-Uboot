@@ -18,7 +18,7 @@ NEW    WTA301 0dbaa145b419          5109  site/en/devices/tplink-wta301.yaml
 NEW    WMA302 5a4d22a5332e          6053  tools/elftombn.py
 MOD    WTA301 a03c5b132436         19097  u-boot-2016/arch/arm/dts/Makefile
 NEW    WMA302 e49e89359c20          5794  u-boot-2016/arch/arm/dts/ipq5018-tplink-wma302.dts
-NEW    WTA301 c0caaed8006b          9863  u-boot-2016/arch/arm/dts/ipq5018-tplink-wta301.dts
+NEW    WTA301 7a816812706a         10260  u-boot-2016/arch/arm/dts/ipq5018-tplink-wta301.dts
 MOD    WTA301 c167e95c84f3          6745  u-boot-2016/arch/arm/lib/crt0.S
 MOD    WTA301 08cfd604e6e0         24945  u-boot-2016/board/ipq5018/Kconfig
 MOD    WTA301 115349499a49         19392  u-boot-2016/board/qca/arm/common/board_init.c

@@ -9,7 +9,7 @@
  * TP-Link WTA301 v1.1 (China Telecom AX3000) - IPQ5018 + RTL8367S
  *
  * Every board value here comes from the live unit, not from a template:
- *   1. stock printenv (2nd run)  -> machid 0x08040001  (an earlier note said
+ *   1. stock printenv (2nd run)  -> machine id 0x08040001  (an earlier note
  *                                   0x08040000; the live prompt printed
  *                                   8040001, so that is what is used here -
  *                                   same value as WMA302)
@@ -70,7 +70,14 @@
 	host_name = "TP-Link WTA301";
 	model = "ipq5018-tplink-wta301";
 	compatible = "tplink,wta301", "qca,ipq5018";
-	/* stock printenv: machid 8040001 */
+	/* stock printenv: 8040001.
+	 * NOTE: the property below must be the ONLY line in this file that
+	 * contains its own name.  scripts/Makefile.lib (DTB_COMB) does
+	 *   grep <that word> *.dts | cut -f2 -d'<' | cut -f1 -d'>'
+	 * so a second occurrence in a comment makes the variable multi-line,
+	 * printf %d chokes, dtbtable.S gets a broken line and the assembler
+	 * fails at dtbtable.S:7.  Do not write that word anywhere else.
+	 */
 	machid = <0x08040001>;
 	config_name = "config@mp03.3-m1", "config-mp03.3-m1";
 
