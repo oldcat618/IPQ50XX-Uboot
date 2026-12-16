@@ -13,11 +13,11 @@ files:
   flash: ipq5018_tplink_wta301-untested.bin
   ram: ipq5018_tplink_wta301-untested-ram.uimg
 hardware:
-  - { label: 主板分类, value: "AP-MP03.3-M1，机器 id `0x08040000`" }
+  - { label: 主板分类, value: "AP-MP03.3-M1，机器 id `0x08040001`" }
   - { label: 闪存, value: "128 MiB SPI NAND" }
   - { label: 内存, value: "256 MiB DDR3" }
   - { label: 网络, value: "RTL8367S 千兆交换芯片，复位 GPIO26，参考时钟 GPIO39；CPU 口固定链路接 GMAC1（`0x39D00000`）" }
-  - { label: 串口, value: "GPIO28/29（`blsp0_uart1`），115200 8N1" }
+  - { label: 串口, value: "GPIO20/21（`blsp0_uart0`，func 1），115200 8N1；内核 console 在 28/29" }
   - { label: 按键, value: "Reset GPIO20、WPS GPIO17（均低有效）" }
   - { label: LED, value: "电源 30、状态 46（原厂 U-Boot 侧）；内核侧实测是 19/10/11/13/38，两套编号待上板核对" }
   - { label: 启动槽, value: "`0:APPSBL` @ `0x2A0000` 和 `0:APPSBL_1` @ `0x320000`，各 512 KiB，标准 ELF32（不是 MBN）" }
@@ -45,7 +45,7 @@ install:
   method: ttl
   flow: nand-slot
 ttl:
-  pins: GPIO28/29（`blsp0_uart1`）
+  pins: GPIO20/21（`blsp0_uart0`）
   prompt: "IPQ5018#"
   port: LAN 口
 notes:

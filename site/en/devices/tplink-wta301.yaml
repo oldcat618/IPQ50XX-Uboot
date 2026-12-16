@@ -6,7 +6,7 @@ aliases: [WTA301, China Telecom AX3000, TP-Link WTA301 v1.1]
 boot_console: "eth1 fixed link 2500M Full duplex"
 hardware:
 - label: Board class
-  value: AP-MP03.3-M1, machine id `0x08040000`
+  value: AP-MP03.3-M1, machine id `0x08040001`
 - label: Flash
   value: 128 MiB SPI NAND
 - label: Memory
@@ -14,7 +14,7 @@ hardware:
 - label: Network
   value: 'RTL8367S gigabit switch, reset GPIO26, reference clock GPIO39; the CPU port is a fixed link into GMAC1 (`0x39D00000`)'
 - label: Serial console
-  value: GPIO28/29 (`blsp0_uart1`), 115200 8N1
+  value: GPIO20/21 (`blsp0_uart0`, func 1), 115200 8N1; the kernel console is on 28/29
 - label: Buttons
   value: Reset GPIO20, WPS GPIO17 (both active low)
 - label: LEDs
@@ -43,7 +43,7 @@ slots:
 install:
   flow: nand-slot
 ttl:
-  pins: GPIO28/29 (`blsp0_uart1`)
+  pins: GPIO20/21 (`blsp0_uart0`)
   prompt: "IPQ5018#"
   port: LAN port
 notes:

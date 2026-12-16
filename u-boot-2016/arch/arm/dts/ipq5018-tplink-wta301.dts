@@ -9,14 +9,16 @@
  * TP-Link WTA301 v1.1 (China Telecom AX3000) - IPQ5018 + RTL8367S
  *
  * Every board value here comes from the live unit, not from a template:
- *   1. stock printenv            -> machine id 0x08040000 (the level-1
- *                                   factory_boot passes what it read from
- *                                   SMEM; the stock mtd4 DTB table has an
- *                                   entry with exactly that key)
+ *   1. stock printenv (2nd run)  -> machid 0x08040001  (an earlier note said
+ *                                   0x08040000; the live prompt printed
+ *                                   8040001, so that is what is used here -
+ *                                   same value as WMA302)
  *   2. stock FIT configuration   -> config@mp03.3-m1
- *   3. live /proc/device-tree    -> keys gpio20/17, mdio gpio36/37,
- *                                   uart0 = blsp0_uart1 on gpio28/29,
- *                                   console 115200n8
+ *   3. stock U-Boot prompt       -> console prints on GPIO20/21 (blsp0_uart0,
+ *                                   func 1); the kernel DT points at
+ *                                   GPIO28/29 (blsp0_uart1, func 3), which is
+ *                                   the HLOS console on another instance.
+ *                                   keys gpio20/17, mdio gpio36/37, 115200n8.
  *   4. stock smeminfo (measured) -> 0:SBL1    0x000000  0x40000
  *                                   0:MIBIB   0x040000  0x40000   (left alone)
  *                                   0:APPSBL  0x2a0000  0x80000   <- this slot
@@ -68,8 +70,8 @@
 	host_name = "TP-Link WTA301";
 	model = "ipq5018-tplink-wta301";
 	compatible = "tplink,wta301", "qca,ipq5018";
-	/* stock printenv: machine id 8040000 */
-	machid = <0x08040000>;
+	/* stock printenv: machid 8040001 */
+	machid = <0x08040001>;
 	config_name = "config@mp03.3-m1", "config-mp03.3-m1";
 
 	ddr_size = <256>; /* SMEM RAM table is authoritative, this is a fallback */
@@ -138,20 +140,33 @@
 		};
 	};
 
-	/* live unit: console is blsp0_uart1 on gpio28 (rx) / gpio29 (tx) */
+	/*
+	 * Console = blsp0_uart0 on GPIO20 (rx) / GPIO21 (tx), func 1.
+	 *
+	 * This is the pin pair that belongs to the 0x078AF000 instance, the same
+	 * one the stock U-Boot prints its "IPQ5018#" prompt on and the same one
+	 * WMA302 uses.  The kernel device tree of this board points at a
+	 * different pair (blsp0_uart1 / GPIO28-29, func 3) - that is the HLOS
+	 * console on another instance, and routing this U-Boot there leaves
+	 * 0x078AF000 without pins: no output at all, not even the 'W' that
+	 * crt0 writes before any pinmux runs.
+	 *
+	 * GPIO20 is also the reset button, exactly as on WMA302; the console
+	 * wins over the button entry here.
+	 */
 	console: serial@78AF000 {
 		status = "ok";
 		serial_gpio {
 			blsp0_uart_rx {
-				gpio = <28>;
-				func = <3>;
-				pull = <GPIO_NO_PULL>;
+				gpio = <20>;
+				func = <1>;
+				pull = <GPIO_PULL_UP>;
 				drvstr = <GPIO_8MA>;
 				od_en = <GPIO_OD_DISABLE>;
 			};
 			blsp0_uart_tx {
-				gpio = <29>;
-				func = <3>;
+				gpio = <21>;
+				func = <1>;
 				pull = <GPIO_NO_PULL>;
 				drvstr = <GPIO_8MA>;
 				od_en = <GPIO_OD_DISABLE>;
